@@ -336,13 +336,13 @@ export default function Sidebar({
   const { counts: stats, loading: statsLoading } = useSidebarStats();
   const sidebarRef = useRef(null);
 
-  const isAllowed = admin?.username === 'docpoint' || admin?.username === 'drahmed' || admin?.role === 'doctor' || admin?.role === 'developer';
+  const isAllowed = admin?.username === 'docpoint'  || admin?.role === 'doctor' || admin?.role === 'developer';
   const isDev = admin?.role === 'developer';
 
   const roleLabel =
     admin?.role === 'developer'
       ? 'مطوّر النظام'
-      : (admin?.username === 'docpoint' || admin?.username === 'drahmed' || admin?.role === 'doctor')
+      : (admin?.username === 'docpoint'  || admin?.role === 'doctor')
         ? 'طبيب أخصائي'
         : 'موظف استقبال';
 

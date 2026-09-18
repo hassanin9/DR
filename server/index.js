@@ -59,10 +59,10 @@ const auth = (req, res, next) => {
   }
 };
 
-const doctor = (req, res, next) =>
-  (req.admin.username === 'docpoint' || req.admin.username === 'drahmed' || req.admin.role === 'doctor' || req.admin.role === 'developer')
-    ? next()
-    : res.status(403).json({ message: 'هذه الصلاحية لحساب Docpoint أو المطوّر فقط.' });
+const doctor = (req, res, next) => 
+  (req.admin.username === 'docpoint' || req.admin.role === 'developer') 
+    ? next() 
+    : res.status(403).json({ message: 'هذه الصلاحية للدكتور docpoint أو المطوّر فقط.' });
 
 const developer = (req, res, next) =>
   req.admin.role === 'developer'
@@ -537,26 +537,26 @@ app.put('/api/admins/:id', auth, doctor, async (req, res, next) => {
   try { 
     const existing = await Admin.findById(req.params.id); 
     if (!existing || (existing.role === 'developer' && req.admin.role !== 'developer')) {
-      return res.status(404).json({ message: 'الحساب غير موجود.' });
+      return res.status(404).json({ message: 'الحساب غير موجود.' }); 
     }
-    if ((existing.username === 'docpoint' || existing.username === 'drahmed') && req.body.username !== 'docpoint') {
-      return res.status(403).json({ message: 'لا يمكن تغيير اسم مستخدم حساب Docpoint الأساسي.' });
+    if (existing.username === 'docpoint' && req.body.username !== 'docpoint') {
+      return res.status(403).json({ message: 'لا يمكن تغيير اسم مستخدم حساب docpoint.' }); 
     }
-    const update = { name: req.body.name, username: req.body.username };
-    if (req.body.password) update.passwordHash = await bcrypt.hash(req.body.password, 12);
-    const admin = await Admin.findByIdAndUpdate(req.params.id, update, { new: true, runValidators: true }).select('username name role');
-    res.json(admin);
-  } catch (error) {
-    next(error);
-  }
+    const update = { name: req.body.name, username: req.body.username }; 
+    if (req.body.password) update.passwordHash = await bcrypt.hash(req.body.password, 12); 
+    const admin = await Admin.findByIdAndUpdate(req.params.id, update, { new: true, runValidators: true }).select('username name role'); 
+    res.json(admin); 
+  } catch (error) { 
+    next(error); 
+  } 
 });
 
-app.delete('/api/admins/:id', auth, doctor, async (req, res, next) => {
-  try {
-    const admin = await Admin.findById(req.params.id);
-    if (!admin || admin.role === 'developer') return res.status(404).json({ message: 'الحساب غير موجود.' });
-    if (admin.username === 'docpoint' || admin.username === 'drahmed') return res.status(403).json({ message: 'لا يمكن حذف حساب Docpoint الأساسي.' });
-    await admin.deleteOne();
+app.delete('/api/admins/:id', auth, doctor, async (req, res, next) => { 
+  try { 
+    const admin = await Admin.findById(req.params.id); 
+    if (!admin || admin.role === 'developer') return res.status(404).json({ message: 'الحساب غير موجود.' }); 
+    if (admin.username === 'docpoint') return res.status(403).json({ message: 'لا يمكن حذف حساب docpoint.' }); 
+    await admin.deleteOne(); 
     res.json({ message: 'تم حذف حساب الأدمن.' }); 
   } catch (error) { 
     next(error); 
@@ -1660,21 +1660,11 @@ async function seedInitialData() {
     if (!await Admin.countDocuments()) {
       const passwordHash = await bcrypt.hash(process.env.ADMIN_SEED_PASSWORD || 'ChangeMeNow123!', 12);
       await Admin.insertMany([
-        { username: 'docpoint', name: 'Docpoint', role: 'doctor', passwordHash },
+        { username: 'docpoint', name: 'د. أحمد', role: 'doctor', passwordHash },
         { username: 'admin1', name: 'مدير العيادات', passwordHash },
         { username: 'admin2', name: 'مدير الحسابات', passwordHash },
         { username: 'admin3', name: 'مدير الاستقبال', passwordHash }
       ]);
-    } else {
-      // Automatic migration: update legacy drahmed username to docpoint
-      try {
-        await Admin.updateOne(
-          { username: 'drahmed' },
-          { $set: { username: 'docpoint', name: 'Docpoint', role: 'doctor' } }
-        );
-      } catch (migErr) {
-        console.warn('Migration drahmed -> docpoint notice:', migErr.message);
-      }
     }
 
     if (!await Admin.exists({ username: 'developer' })) {

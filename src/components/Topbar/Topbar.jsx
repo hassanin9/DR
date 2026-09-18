@@ -276,7 +276,7 @@ function ProfilePanel({ admin, logout, navigate, onClose }) {
   const roleLabel =
     admin?.role === 'developer'
       ? 'مطوّر النظام'
-      : (admin?.username === 'docpoint' || admin?.username === 'drahmed' || admin?.role === 'doctor')
+      : (admin?.username === 'docpoint' )
       ? 'طبيب مسؤول'
       : 'موظف استقبال';
 
@@ -300,7 +300,7 @@ function ProfilePanel({ admin, logout, navigate, onClose }) {
             <p className="truncate text-xs font-bold text-slate-900">
               {admin?.name || admin?.username || 'Docpoint'}
             </p>
-            {(admin?.username === 'docpoint' || admin?.username === 'drahmed') && (
+            {(admin?.username === 'docpoint') && (
               <ShieldCheck size={12} className="shrink-0 text-sky-600" />
             )}
           </div>
@@ -313,7 +313,7 @@ function ProfilePanel({ admin, logout, navigate, onClose }) {
 
       {/* actions */}
       <div className="p-2 space-y-1">
-        {(admin?.username === 'docpoint' || admin?.username === 'drahmed' || admin?.role === 'doctor' || admin?.role === 'developer') && (
+        {(admin?.username === 'docpoint'  || admin?.role === 'doctor' || admin?.role === 'developer') && (
           <button
             type="button"
             onClick={() => {
@@ -568,7 +568,7 @@ export default function Topbar({ onMenuClick }) {
                 <span className="text-xs font-bold text-slate-900">
                   {admin?.name || admin?.username || 'المسؤول'}
                 </span>
-                {admin?.username === 'drahmed' && (
+                {admin?.username === 'docpoint' && (
                   <ShieldCheck size={11} className="shrink-0 text-sky-600" />
                 )}
               </div>

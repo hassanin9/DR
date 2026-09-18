@@ -79,7 +79,7 @@ export default function AuthProvider({ children }) {
     admin,
     token,
     isAuthenticated: Boolean(admin && token),
-    isSuperAdmin: admin?.username === 'docpoint' || admin?.username === 'drahmed' || admin?.role === 'doctor' || admin?.role === 'developer',
+    isSuperAdmin: admin?.username === 'docpoint'   || admin?.role === 'developer',
     login,
     logout,
     updateAdmin,

@@ -413,7 +413,7 @@ export default function PatientProfile() {
               </button>
 
               {/* Edit Patient (Doctor or Dev) */}
-              {(admin?.username === 'docpoint' || admin?.username === 'drahmed' || admin?.role === 'doctor' || admin?.role === 'developer') && (
+              {(admin?.username === 'docpoint'  || admin?.role === 'doctor' || admin?.role === 'developer') && (
                 <button
                   type="button"
                   onClick={() => setEditingPatient(true)}
@@ -830,7 +830,7 @@ export default function PatientProfile() {
                   <FileText className="h-4 w-4 text-sky-600" />
                   <span>الملاحظات الطبية العامة</span>
                 </div>
-                {!editingNotes && (admin?.username === 'docpoint' || admin?.username === 'drahmed' || admin?.role === 'doctor' || admin?.role === 'developer') && (
+                {!editingNotes && (admin?.username === 'docpoint'  || admin?.role === 'doctor' || admin?.role === 'developer') && (
                   <button
                     type="button"
                     onClick={() => setEditingNotes(true)}

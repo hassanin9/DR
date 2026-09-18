@@ -36,7 +36,7 @@ function AnimatedRoutes() {
   const location = useLocation();
   const { isAuthenticated, admin } = useContext(AuthContext);
   const { subscription } = useContext(SubscriptionContext);
-  const isDoctor = admin?.username === 'docpoint' || admin?.username === 'drahmed' || admin?.role === 'doctor' || admin?.role === 'developer';
+  const isDoctor = admin?.username === 'docpoint'   || admin?.role === 'developer';
 
   if (isAuthenticated && subscription && !subscription.active) return <Routes><Route path="/developer" element={admin?.role === 'developer' ? <DeveloperConsole /> : <SubscriptionRenewal />} /><Route path="*" element={<SubscriptionRenewal />} /></Routes>;
 
