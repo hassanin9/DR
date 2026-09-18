@@ -292,7 +292,7 @@ export default function PatientProfile() {
       cleanPhone = '20' + cleanPhone;
     }
 
-    const clinicName = patient.clinic?.name || 'عيادة د. أحمد الرفاعي';
+    const clinicName = patient.clinic?.name || 'عيادة Docpoint';
     const messageText = `مرحباً أستاذ/ة ${patient.fullName}،\nنتواصل معكم من فريق ${clinicName} للاطمئنان عليكم ومتابعة حالتكم الصحية.\nنتمنى لكم دوام الصحة والعافية!`;
 
     window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(messageText)}`, '_blank');
@@ -413,7 +413,7 @@ export default function PatientProfile() {
               </button>
 
               {/* Edit Patient (Doctor or Dev) */}
-              {(admin?.username === 'drahmed' || admin?.role === 'developer') && (
+              {(admin?.username === 'docpoint' || admin?.username === 'drahmed' || admin?.role === 'doctor' || admin?.role === 'developer') && (
                 <button
                   type="button"
                   onClick={() => setEditingPatient(true)}
@@ -830,7 +830,7 @@ export default function PatientProfile() {
                   <FileText className="h-4 w-4 text-sky-600" />
                   <span>الملاحظات الطبية العامة</span>
                 </div>
-                {!editingNotes && admin?.username === 'drahmed' && (
+                {!editingNotes && (admin?.username === 'docpoint' || admin?.username === 'drahmed' || admin?.role === 'doctor' || admin?.role === 'developer') && (
                   <button
                     type="button"
                     onClick={() => setEditingNotes(true)}

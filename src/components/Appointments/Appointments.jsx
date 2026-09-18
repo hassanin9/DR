@@ -16,20 +16,22 @@ import {
   Printer,
   CheckCircle2,
   AlertCircle,
-  Sparkles,
   Calendar,
   UserPlus,
   RefreshCw,
-  User,
   Building2,
-  Check,
   ChevronLeft,
+  ChevronRight,
+  Filter,
 } from 'lucide-react';
 import { api } from '../../api';
 
 /* ─── Signature Clinical Gradient ─── */
 const SIGNATURE_GRADIENT =
   'linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)';
+
+/* ─── Pagination Limit ─── */
+const PAGE_SIZE = 10;
 
 /* ─── Helpers ─── */
 const toLocalInput = (date = new Date()) => {
@@ -48,6 +50,23 @@ function getInitials(name) {
   if (!name) return '؟';
   const parts = name.trim().split(/\s+/);
   return parts.length >= 2 ? parts[0][0] + parts[1][0] : parts[0].slice(0, 2);
+}
+
+/**
+ * Resilient Arabic normalization helper for diacritics & letter variations
+ * (e.g., أ, إ, آ -> ا | ى -> ي | ة -> ه | ؤ -> و | ئ -> ي)
+ */
+export function normalizeArabic(text) {
+  if (!text) return '';
+  return String(text)
+    .trim()
+    .toLowerCase()
+    .replace(/[ً-ٰٟ]/g, '') // Remove tashkeel/diacritics
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ى/g, 'ي')
+    .replace(/ة/g, 'ه')
+    .replace(/ؤ/g, 'و')
+    .replace(/ئ/g, 'ي');
 }
 
 function getRelativeDayBadge(dateString) {
@@ -107,6 +126,7 @@ export default function Appointments() {
   /* ─── Data State ─── */
   const [patients, setPatients] = useState([]);
   const [appointments, setAppointments] = useState([]);
+  const [clinics, setClinics] = useState([]);
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
 
@@ -119,8 +139,10 @@ export default function Appointments() {
   const [formSuccess, setFormSuccess] = useState(false);
 
   /* ─── Filter & Search State ─── */
+  const [selectedClinic, setSelectedClinic] = useState('all'); // 'all' | clinicId | 'unassigned'
   const [activeTab, setActiveTab] = useState('all'); // 'all' | 'today' | 'tomorrow' | 'week'
   const [searchQuery, setSearchQuery] = useState('');
+  const [currentPage, setCurrentPage] = useState(1);
 
   /* ─── Delete Confirmation Modal State ─── */
   const [appointmentToDelete, setAppointmentToDelete] = useState(null);
@@ -132,12 +154,14 @@ export default function Appointments() {
     else setLoading(true);
 
     try {
-      const [patientRows, appointmentRows] = await Promise.all([
-        api('/patients', { showLoading: false }),
+      const [patientRows, appointmentRows, clinicRows] = await Promise.all([
+        api('/patients?all=true', { showLoading: false }),
         api('/appointments', { showLoading: false }),
+        api('/clinics', { showLoading: false }).catch(() => []),
       ]);
       setPatients(Array.isArray(patientRows) ? patientRows : patientRows?.patients || []);
       setAppointments(Array.isArray(appointmentRows) ? appointmentRows : []);
+      setClinics(Array.isArray(clinicRows) ? clinicRows : []);
     } catch (error) {
       console.error('Error loading appointments data:', error);
     } finally {
@@ -150,20 +174,142 @@ export default function Appointments() {
     load();
   }, []);
 
-  /* ─── Patient Autocomplete Filter ─── */
+  /* ─── Dynamic Distinct Clinics List ─── */
+  const availableClinics = useMemo(() => {
+    const map = new Map();
+
+    // 1. Backend clinics
+    clinics.forEach((c) => {
+      if (c && c._id) {
+        map.set(String(c._id), {
+          _id: String(c._id),
+          name: c.name,
+          location: c.location || '',
+          specialty: c.specialty || '',
+        });
+      }
+    });
+
+    // 2. Any populated clinic in appointments
+    appointments.forEach((appt) => {
+      const c = appt.clinic || appt.patient?.clinic;
+      if (c && typeof c === 'object' && c._id) {
+        const id = String(c._id);
+        if (!map.has(id)) {
+          map.set(id, {
+            _id: id,
+            name: c.name || 'عيادة',
+            location: c.location || '',
+            specialty: c.specialty || '',
+          });
+        }
+      }
+    });
+
+    return Array.from(map.values());
+  }, [clinics, appointments]);
+
+  /* ─── Dynamic Live Patient Search for Booking Selector ─── */
+  useEffect(() => {
+    const q = patientQuery.trim();
+    if (!q || q.length < 2) return;
+
+    const timer = setTimeout(async () => {
+      try {
+        const res = await api(`/patients?search=${encodeURIComponent(q)}&limit=20`, {
+          showLoading: false,
+        });
+        const list = Array.isArray(res) ? res : res?.patients || [];
+        if (list.length > 0) {
+          setPatients((prev) => {
+            const existingIds = new Set(prev.map((p) => p._id));
+            const newOnes = list.filter((p) => !existingIds.has(p._id));
+            return newOnes.length > 0 ? [...prev, ...newOnes] : prev;
+          });
+        }
+      } catch (err) {
+        console.error('Dynamic patient search error:', err);
+      }
+    }, 250);
+
+    return () => clearTimeout(timer);
+  }, [patientQuery]);
+
+  /* ─── Reset to Page 1 on Query, Tab, or Clinic Filter Change ─── */
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, activeTab, selectedClinic]);
+
+  /* ─── Patient Autocomplete Filter (Resilient Arabic & Multi-Field) ─── */
   const patientResults = useMemo(() => {
-    const val = patientQuery.trim().toLowerCase();
-    if (!val) return [];
+    const val = normalizeArabic(patientQuery);
+    const rawVal = patientQuery.trim().toLowerCase();
+    if (!val && !rawVal) return [];
+
     return patients
-      .filter((p) =>
-        [p.fullName, p.phone, p.nationalId].some((x) =>
-          String(x || '').toLowerCase().includes(val)
-        )
-      )
-      .slice(0, 6);
+      .filter((p) => {
+        const nameNorm = normalizeArabic(p.fullName);
+        const phone = String(p.phone || '').toLowerCase();
+        const nid = String(p.nationalId || '').toLowerCase();
+        const clinicNorm = normalizeArabic(p.clinic?.name);
+
+        return (
+          nameNorm.includes(val) ||
+          phone.includes(rawVal) ||
+          nid.includes(rawVal) ||
+          clinicNorm.includes(val)
+        );
+      })
+      .slice(0, 8);
   }, [patients, patientQuery]);
 
-  /* ─── Metric Calculations ─── */
+  /* ─── Dynamic Clinic Appointment Counts (Reflects Date Filter) ─── */
+  const clinicCounts = useMemo(() => {
+    const counts = { all: 0 };
+    const now = new Date();
+    const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const tomorrow = new Date(now);
+    tomorrow.setDate(tomorrow.getDate() + 1);
+    const tomorrowDate = new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate());
+    const sevenDaysLater = new Date(today);
+    sevenDaysLater.setDate(sevenDaysLater.getDate() + 7);
+
+    appointments.forEach((appt) => {
+      const apptDate = new Date(appt.appointmentAt);
+      const dayDate = new Date(apptDate.getFullYear(), apptDate.getMonth(), apptDate.getDate());
+
+      // Check active date tab filter
+      let dateMatches = true;
+      if (activeTab === 'today') {
+        dateMatches = dayDate.getTime() === today.getTime();
+      } else if (activeTab === 'tomorrow') {
+        dateMatches = dayDate.getTime() === tomorrowDate.getTime();
+      } else if (activeTab === 'week') {
+        dateMatches = dayDate >= today && dayDate <= sevenDaysLater;
+      }
+
+      if (!dateMatches) return;
+
+      counts.all = (counts.all || 0) + 1;
+      const cId =
+        appt.clinic?._id ||
+        appt.clinic ||
+        appt.clinicId ||
+        appt.patient?.clinic?._id ||
+        appt.patient?.clinic;
+
+      if (cId) {
+        const key = String(cId);
+        counts[key] = (counts[key] || 0) + 1;
+      } else {
+        counts['unassigned'] = (counts['unassigned'] || 0) + 1;
+      }
+    });
+
+    return counts;
+  }, [appointments, activeTab]);
+
+  /* ─── Metric Calculations across Entire Dataset ─── */
   const stats = useMemo(() => {
     const now = new Date();
     const todayStr = new Date(now.getFullYear(), now.getMonth(), now.getDate()).toDateString();
@@ -194,10 +340,11 @@ export default function Appointments() {
       tomorrow: tomorrowCount,
       week: weekCount,
       patientsCount: patients.length,
+      clinicsCount: availableClinics.length,
     };
-  }, [appointments, patients]);
+  }, [appointments, patients, availableClinics]);
 
-  /* ─── Filtered Appointments ─── */
+  /* ─── Filtered Appointments (Clinic Filter + Date Filter + Multi-Field Arabic Search) ─── */
   const filteredAppointments = useMemo(() => {
     const now = new Date();
     const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -206,11 +353,30 @@ export default function Appointments() {
     tomorrow.setDate(tomorrow.getDate() + 1);
     const tomorrowDate = new Date(tomorrow.getFullYear(), tomorrow.getMonth(), tomorrow.getDate());
 
+    const q = normalizeArabic(searchQuery);
+    const rawQ = searchQuery.trim().toLowerCase();
+
     return appointments.filter((appt) => {
+      // 1. Clinic Filter Match
+      const aptClinicId =
+        appt.clinic?._id ||
+        appt.clinic ||
+        appt.clinicId ||
+        appt.patient?.clinic?._id ||
+        appt.patient?.clinic;
+
+      if (selectedClinic !== 'all') {
+        if (selectedClinic === 'unassigned') {
+          if (aptClinicId) return false;
+        } else if (String(aptClinicId) !== String(selectedClinic)) {
+          return false;
+        }
+      }
+
+      // 2. Date Tab Match
       const apptDate = new Date(appt.appointmentAt);
       const dayDate = new Date(apptDate.getFullYear(), apptDate.getMonth(), apptDate.getDate());
 
-      // Filter Tab
       if (activeTab === 'today') {
         if (dayDate.getTime() !== today.getTime()) return false;
       } else if (activeTab === 'tomorrow') {
@@ -221,21 +387,34 @@ export default function Appointments() {
         if (dayDate < today || dayDate > sevenDaysLater) return false;
       }
 
-      // Search Query
-      if (searchQuery.trim()) {
-        const q = searchQuery.trim().toLowerCase();
-        const pName = String(appt.patient?.fullName || '').toLowerCase();
+      // 3. Search Query Match across Patient Name, Phone, National ID, Clinic, and Notes
+      if (q || rawQ) {
+        const pNameNorm = normalizeArabic(appt.patient?.fullName);
         const pPhone = String(appt.patient?.phone || '').toLowerCase();
-        const pClinic = String(appt.patient?.clinic?.name || '').toLowerCase();
-        const pNotes = String(appt.notes || '').toLowerCase();
-        if (!pName.includes(q) && !pPhone.includes(q) && !pClinic.includes(q) && !pNotes.includes(q)) {
-          return false;
-        }
+        const pNId = String(appt.patient?.nationalId || '').toLowerCase();
+        const pClinicNorm = normalizeArabic(appt.patient?.clinic?.name || appt.clinic?.name);
+        const pNotesNorm = normalizeArabic(appt.notes);
+
+        const matches =
+          (q && pNameNorm.includes(q)) ||
+          (rawQ && pPhone.includes(rawQ)) ||
+          (rawQ && pNId.includes(rawQ)) ||
+          (q && pClinicNorm.includes(q)) ||
+          (q && pNotesNorm.includes(q));
+
+        if (!matches) return false;
       }
 
       return true;
     });
-  }, [appointments, activeTab, searchQuery]);
+  }, [appointments, selectedClinic, activeTab, searchQuery]);
+
+  /* ─── Client-Side Pagination Slicing ─── */
+  const totalPages = Math.max(1, Math.ceil(filteredAppointments.length / PAGE_SIZE));
+  const paginatedAppointments = useMemo(() => {
+    const start = (currentPage - 1) * PAGE_SIZE;
+    return filteredAppointments.slice(start, start + PAGE_SIZE);
+  }, [filteredAppointments, currentPage]);
 
   /* ─── Save New Appointment ─── */
   const handleSave = async (e) => {
@@ -301,7 +480,7 @@ export default function Appointments() {
     });
     const timeStr = dateObj.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
     const patientName = appt.patient?.fullName || 'عزيزي المريض';
-    const clinicName = appt.patient?.clinic?.name || 'عيادة د. أحمد الرفاعي';
+    const clinicName = appt.patient?.clinic?.name || appt.clinic?.name || 'العيادة';
 
     const message = `مرحباً أستاذ/ة ${patientName}،\nنود تذكيركم بموعدكم القادم في ${clinicName} يوم ${dateStr} في تمام الساعة ${timeStr}.\nنسعد بحضوركم، ونتمنى لكم دوام الصحة والعافية!`;
 
@@ -340,16 +519,15 @@ export default function Appointments() {
                 </span>
                 <span className="inline-flex items-center gap-1 rounded-full border border-emerald-100 bg-emerald-50 px-2.5 py-0.5 text-[11px] font-bold text-emerald-700">
                   <span className="h-1.5 w-1.5 rounded-full bg-[#38C698] animate-pulse" />
-                  مباشر
+                  مباشر · حفظ تلقائي وتطهير دوري
                 </span>
               </div>
 
               <h1 className="mt-3 text-2xl font-black text-slate-900 md:text-3xl">
-                الحجوزات والمواعيد السريرية
+                الحجوزات والمواعيد 
               </h1>
               <p className="mt-1.5 text-xs text-slate-500 md:text-sm">
-                متابعة وتأكيد جدول مواعيد العيادة، إرسال تذكيرات الواتساب، وحجز المواعيد الجديدة
-                بسلاسة.
+                متابعة وتأكيد جدول مواعيد العيادة، تصفية المواعيد حسب العيادات، إرسال تذكيرات الواتساب، والبحث الشامل في سجلات المرضى.
               </p>
             </div>
 
@@ -488,10 +666,163 @@ export default function Appointments() {
         <div className="grid gap-6 lg:grid-cols-[1.2fr_0.8fr] items-start">
           {/* ════════════ Left Column (Main): Appointments Feed ════════════ */}
           <div className="space-y-4" id="printable-schedule">
-            {/* Search & Tabs Controls Card */}
-            <div className="rounded-3xl border border-slate-200/80 bg-white/95 p-4 shadow-sm shadow-slate-200/50 backdrop-blur-md">
+            {/* Search, Clinic Tabs & Date Filter Controls Card */}
+            <div className="rounded-3xl border border-slate-200/80 bg-white/95 p-4 shadow-sm shadow-slate-200/50 backdrop-blur-md space-y-3.5">
+              {/* ── 1. Dynamic Clinic Filter Tabs (Framer Motion layoutId="activeClinicFilter") ── */}
+              <div className="border-b border-slate-100 pb-3">
+                <div className="flex items-center justify-between gap-2 mb-2.5">
+                  <div className="flex items-center gap-1.5 text-xs font-extrabold text-slate-800">
+                    <Building2 size={15} className="text-sky-600" />
+                    <span>تصفية حسب العيادة:</span>
+                    {selectedClinic !== 'all' && (
+                      <button
+                        type="button"
+                        onClick={() => setSelectedClinic('all')}
+                        className="mr-1 text-[11px] font-bold text-sky-600 hover:underline"
+                      >
+                        (عرض الكل)
+                      </button>
+                    )}
+                  </div>
+
+                  {/* Compact Mobile Clinic Dropdown */}
+                  <div className="sm:hidden relative">
+                    <select
+                      value={selectedClinic}
+                      onChange={(e) => setSelectedClinic(e.target.value)}
+                      aria-label="تصفية حسب العيادة"
+                      className="h-8 rounded-xl border border-slate-200 bg-slate-50 px-2.5 text-xs font-bold text-slate-700 outline-none focus:border-sky-500"
+                    >
+                      <option value="all">جميع العيادات ({clinicCounts.all || 0})</option>
+                      {availableClinics.map((c) => (
+                        <option key={c._id} value={c._id}>
+                          {c.name} ({clinicCounts[c._id] || 0})
+                        </option>
+                      ))}
+                      {(clinicCounts.unassigned || 0) > 0 && (
+                        <option value="unassigned">بدون عيادة ({clinicCounts.unassigned})</option>
+                      )}
+                    </select>
+                  </div>
+                </div>
+
+                {/* Animated Interactive Clinic Segmented Controls */}
+                <div className="flex items-center gap-2 overflow-x-auto pb-1 scrollbar-none">
+                  {/* All Clinics Tab */}
+                  <button
+                    type="button"
+                    onClick={() => setSelectedClinic('all')}
+                    className={`relative inline-flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs font-black transition-all shrink-0 ${
+                      selectedClinic === 'all'
+                        ? 'text-white shadow-sm shadow-sky-600/20'
+                        : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/70'
+                    }`}
+                  >
+                    {selectedClinic === 'all' && (
+                      <motion.div
+                        layoutId="activeClinicFilter"
+                        className="absolute inset-0 rounded-2xl"
+                        style={{ background: SIGNATURE_GRADIENT }}
+                        transition={{ type: 'spring', bounce: 0.2, duration: 0.5 }}
+                      />
+                    )}
+                    <span className="relative z-10 flex items-center gap-1.5">
+                      <Building2
+                        size={13}
+                        className={selectedClinic === 'all' ? 'text-white' : 'text-sky-600'}
+                      />
+                      <span>جميع العيادات</span>
+                    </span>
+                    <span
+                      className={`relative z-10 rounded-full px-2 py-0.5 text-[10px] font-black ${
+                        selectedClinic === 'all'
+                          ? 'bg-white/20 text-white'
+                          : 'bg-slate-200 text-slate-700'
+                      }`}
+                    >
+                      {clinicCounts.all || 0}
+                    </span>
+                  </button>
+
+                  {/* Individual Clinic Tabs */}
+                  {availableClinics.map((clinic) => {
+                    const isSelected = selectedClinic === clinic._id;
+                    const count = clinicCounts[clinic._id] || 0;
+                    return (
+                      <button
+                        key={clinic._id}
+                        type="button"
+                        onClick={() => setSelectedClinic(clinic._id)}
+                        className={`relative inline-flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs font-black transition-all shrink-0 ${
+                          isSelected
+                            ? 'text-white shadow-sm shadow-sky-600/20'
+                            : 'bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900 border border-slate-200/70'
+                        }`}
+                      >
+                        {isSelected && (
+                          <motion.div
+                            layoutId="activeClinicFilter"
+                            className="absolute inset-0 rounded-2xl"
+                            style={{ background: SIGNATURE_GRADIENT }}
+                            transition={{ type: 'spring', bounce: 0.2, duration: 0.5 }}
+                          />
+                        )}
+                        <span className="relative z-10 flex items-center gap-1.5">
+                          <Building2
+                            size={13}
+                            className={isSelected ? 'text-white' : 'text-slate-400'}
+                          />
+                          <span>{clinic.name}</span>
+                        </span>
+                        <span
+                          className={`relative z-10 rounded-full px-2 py-0.5 text-[10px] font-black ${
+                            isSelected
+                              ? 'bg-white/20 text-white'
+                              : 'bg-slate-200 text-slate-700'
+                          }`}
+                        >
+                          {count}
+                        </span>
+                      </button>
+                    );
+                  })}
+
+                  {/* Unassigned Clinic Tab (If any appointment has no clinic linked) */}
+                  {(clinicCounts.unassigned || 0) > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setSelectedClinic('unassigned')}
+                      className={`relative inline-flex items-center gap-2 rounded-2xl px-3.5 py-2 text-xs font-black transition-all shrink-0 ${
+                        selectedClinic === 'unassigned'
+                          ? 'text-white shadow-sm'
+                          : 'bg-slate-50 text-slate-600 hover:bg-slate-100 border border-slate-200/70'
+                      }`}
+                    >
+                      {selectedClinic === 'unassigned' && (
+                        <motion.div
+                          layoutId="activeClinicFilter"
+                          className="absolute inset-0 rounded-2xl bg-slate-800"
+                          transition={{ type: 'spring', bounce: 0.2, duration: 0.5 }}
+                        />
+                      )}
+                      <span className="relative z-10">بدون عيادة</span>
+                      <span
+                        className={`relative z-10 rounded-full px-2 py-0.5 text-[10px] font-black ${
+                          selectedClinic === 'unassigned'
+                            ? 'bg-white/20 text-white'
+                            : 'bg-slate-200 text-slate-700'
+                        }`}
+                      >
+                        {clinicCounts.unassigned}
+                      </span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              {/* ── 2. Date Tabs & Search Input ── */}
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                {/* Filter Pills */}
+                {/* Date Filter Pills */}
                 <div className="flex flex-wrap items-center gap-1.5">
                   {[
                     { id: 'all', label: 'الكل', count: appointments.length },
@@ -523,7 +854,7 @@ export default function Appointments() {
                   ))}
                 </div>
 
-                {/* Real-time Search Input */}
+                {/* Real-time Comprehensive Search Input */}
                 <div className="relative min-w-[220px]">
                   <Search
                     size={15}
@@ -533,7 +864,7 @@ export default function Appointments() {
                     type="text"
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
-                    placeholder="بحث باسم المريض أو الهاتف..."
+                    placeholder="بحث بالاسم، الهاتف، الرقم القومي، العيادة..."
                     className="h-9 w-full rounded-xl border border-slate-200 bg-slate-50/80 pr-9 pl-8 text-xs text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-2 focus:ring-sky-100"
                   />
                   {searchQuery && (
@@ -541,6 +872,7 @@ export default function Appointments() {
                       type="button"
                       onClick={() => setSearchQuery('')}
                       className="absolute left-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
+                      title="مسح البحث"
                     >
                       <X size={13} />
                     </button>
@@ -566,30 +898,33 @@ export default function Appointments() {
                   <CalendarDays size={26} />
                 </div>
                 <h3 className="mt-4 text-base font-bold text-slate-800">لا توجد حجوزات مطابقة</h3>
-                <p className="mt-1 max-w-sm text-xs text-slate-400">
+                <p className="mt-1 max-w-sm text-xs text-slate-400 leading-relaxed">
                   {searchQuery
                     ? `لم نجد أي حجز يطابق بحثك عن "${searchQuery}". جرب كلمة بحث أخرى.`
+                    : selectedClinic !== 'all'
+                    ? 'لا توجد مواعيد مسجلة لهذه العيادة في الفترة المحددة.'
                     : activeTab === 'today'
                     ? 'لا توجد مواعيد مسجلة لليوم حتى الآن. يمكنك إضافة حجز جديد من النموذج الجانبي.'
                     : 'لا توجد مواعيد في الفترة المحددة.'}
                 </p>
-                {(searchQuery || activeTab !== 'all') && (
+                {(searchQuery || activeTab !== 'all' || selectedClinic !== 'all') && (
                   <button
                     type="button"
                     onClick={() => {
                       setSearchQuery('');
                       setActiveTab('all');
+                      setSelectedClinic('all');
                     }}
-                    className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100"
+                    className="mt-4 inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-1.5 text-xs font-bold text-slate-700 hover:bg-slate-100 transition"
                   >
-                    عرض كل الحجوزات
+                    إعادة تعيين الفلاتر وعرض الكل
                   </button>
                 )}
               </motion.div>
             ) : (
               <div className="space-y-3">
                 <AnimatePresence mode="popLayout">
-                  {filteredAppointments.map((appt) => {
+                  {paginatedAppointments.map((appt) => {
                     const badge = getRelativeDayBadge(appt.appointmentAt);
                     const apptDate = new Date(appt.appointmentAt);
                     const dayName = apptDate.toLocaleDateString('ar-EG', { weekday: 'long' });
@@ -603,6 +938,7 @@ export default function Appointments() {
                       minute: '2-digit',
                     });
                     const patientInitials = getInitials(appt.patient?.fullName);
+                    const clinicName = appt.patient?.clinic?.name || appt.clinic?.name;
 
                     return (
                       <motion.div
@@ -649,12 +985,20 @@ export default function Appointments() {
                                     {appt.patient.phone}
                                   </span>
                                 )}
-                                {appt.patient?.clinic?.name && (
+                                {appt.patient?.nationalId && (
                                   <>
                                     <span>•</span>
-                                    <span className="flex items-center gap-1 font-medium text-slate-500">
+                                    <span dir="ltr" className="font-mono text-slate-500">
+                                      {appt.patient.nationalId}
+                                    </span>
+                                  </>
+                                )}
+                                {clinicName && (
+                                  <>
+                                    <span>•</span>
+                                    <span className="flex items-center gap-1 font-medium text-slate-600 bg-slate-100/80 px-2 py-0.5 rounded-md">
                                       <Building2 size={11} className="text-sky-600" />
-                                      {appt.patient.clinic.name}
+                                      {clinicName}
                                     </span>
                                   </>
                                 )}
@@ -750,6 +1094,67 @@ export default function Appointments() {
                     );
                   })}
                 </AnimatePresence>
+
+                {/* ── Client-Side Pagination Bar ── */}
+                {totalPages > 1 && (
+                  <div className="flex flex-col sm:flex-row items-center justify-between gap-3 rounded-2xl border border-slate-200/80 bg-white/95 p-3.5 shadow-2xs">
+                    <div className="text-xs font-semibold text-slate-500">
+                      عرض <span className="font-bold text-slate-800">{(currentPage - 1) * PAGE_SIZE + 1}</span> إلى{' '}
+                      <span className="font-bold text-slate-800">
+                        {Math.min(currentPage * PAGE_SIZE, filteredAppointments.length)}
+                      </span>{' '}
+                      من أصل <span className="font-bold text-sky-700">{filteredAppointments.length}</span> موعد
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        disabled={currentPage === 1}
+                        onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <ChevronRight size={14} />
+                        <span>السابق</span>
+                      </button>
+
+                      <div className="flex items-center gap-1">
+                        {Array.from({ length: totalPages }, (_, i) => i + 1)
+                          .filter((p) => p === 1 || p === totalPages || Math.abs(p - currentPage) <= 1)
+                          .map((pageNum, idx, arr) => {
+                            const prev = arr[idx - 1];
+                            return (
+                              <span key={pageNum} className="flex items-center">
+                                {prev && pageNum - prev > 1 && (
+                                  <span className="px-1.5 text-xs text-slate-400">...</span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setCurrentPage(pageNum)}
+                                  className={`h-8 w-8 rounded-xl text-xs font-bold transition ${
+                                    currentPage === pageNum
+                                      ? 'bg-slate-900 text-white shadow-xs'
+                                      : 'border border-slate-200 bg-white text-slate-700 hover:bg-slate-50'
+                                  }`}
+                                >
+                                  {pageNum}
+                                </button>
+                              </span>
+                            );
+                          })}
+                      </div>
+
+                      <button
+                        type="button"
+                        disabled={currentPage === totalPages}
+                        onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                        className="inline-flex items-center gap-1 rounded-xl border border-slate-200 bg-white px-3 py-1.5 text-xs font-bold text-slate-700 transition hover:bg-slate-50 disabled:opacity-40 disabled:cursor-not-allowed"
+                      >
+                        <span>التالي</span>
+                        <ChevronLeft size={14} />
+                      </button>
+                    </div>
+                  </div>
+                )}
               </div>
             )}
           </div>
@@ -799,7 +1204,7 @@ export default function Appointments() {
               </AnimatePresence>
 
               <form onSubmit={handleSave} className="mt-4 space-y-4">
-                {/* 1. Patient Selector */}
+                {/* 1. Patient Selector with Resilient Search */}
                 <div>
                   <label className="block text-xs font-bold text-slate-700 mb-1.5">
                     المريض المستهدف <span className="text-rose-500">*</span>
@@ -816,14 +1221,14 @@ export default function Appointments() {
                           type="text"
                           value={patientQuery}
                           onChange={(e) => setPatientQuery(e.target.value)}
-                          placeholder="ابحث بالاسم أو رقم الهاتف..."
+                          placeholder="ابحث بالاسم، الهاتف أو الرقم القومي..."
                           className="h-11 w-full rounded-2xl border border-slate-200 bg-slate-50/60 pr-10 pl-3 text-xs text-slate-900 placeholder:text-slate-400 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100"
                         />
                       </div>
 
                       {/* Dropdown Suggestions */}
                       {patientQuery.trim() && (
-                        <div className="absolute z-20 mt-1.5 max-h-48 w-full overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1 shadow-lg">
+                        <div className="absolute z-20 mt-1.5 max-h-56 w-full overflow-y-auto rounded-2xl border border-slate-200 bg-white p-1 shadow-lg">
                           {patientResults.length > 0 ? (
                             patientResults.map((p) => (
                               <button
@@ -841,9 +1246,16 @@ export default function Appointments() {
                                     {p.clinic?.name || 'عيادة عامة'}
                                   </p>
                                 </div>
-                                <span dir="ltr" className="text-[11px] font-semibold text-slate-500">
-                                  {p.phone || '—'}
-                                </span>
+                                <div className="text-left">
+                                  <span dir="ltr" className="block text-[11px] font-semibold text-slate-600">
+                                    {p.phone || '—'}
+                                  </span>
+                                  {p.nationalId && (
+                                    <span dir="ltr" className="block text-[9.5px] font-mono text-slate-400">
+                                      {p.nationalId}
+                                    </span>
+                                  )}
+                                </div>
                               </button>
                             ))
                           ) : (
@@ -872,9 +1284,16 @@ export default function Appointments() {
                           <p className="font-black text-xs text-sky-950 truncate">
                             {selectedPatient.fullName}
                           </p>
-                          <p dir="ltr" className="text-[10.5px] font-semibold text-sky-700">
-                            {selectedPatient.phone || 'بدون هاتف'}
-                          </p>
+                          <div className="flex items-center gap-2 text-[10.5px]">
+                            <span dir="ltr" className="font-semibold text-sky-700">
+                              {selectedPatient.phone || 'بدون هاتف'}
+                            </span>
+                            {selectedPatient.clinic?.name && (
+                              <span className="text-slate-500 flex items-center gap-0.5">
+                                • {selectedPatient.clinic.name}
+                              </span>
+                            )}
+                          </div>
                         </div>
                       </div>
 

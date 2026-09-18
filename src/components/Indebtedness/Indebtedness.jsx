@@ -170,7 +170,7 @@ export default function Indebtedness() {
       cleanPhone = '20' + cleanPhone;
     }
 
-    const cName = clinicName || 'عيادة د. أحمد الرفاعي';
+    const cName = clinicName || 'عيادة Docpoint';
     const msg = `مرحباً أستاذ/ة ${patient.fullName}،\nنتمنى لكم دوام الصحة والعافية من ${cName}.\nنود تذكيركم بلطف بأن هناك مبلغ متبقي للكشف/الخدمات الطبية بقيمة ${remaining.toLocaleString('ar-EG')} ج.م.\nشاكرين ومقدرين حسن تعاونكم معنا!`;
 
     window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(msg)}`, '_blank');

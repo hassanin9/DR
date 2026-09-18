@@ -315,7 +315,7 @@ export default function Settings() {
   };
 
   const handleDeleteAdmin = async (admin) => {
-    if (admin.username === 'drahmed' || !window.confirm(`هل تريد حذف حساب ${admin.name}؟`)) return;
+    if (admin.username === 'docpoint' || admin.username === 'drahmed' || !window.confirm(`هل تريد حذف حساب ${admin.name}؟`)) return;
     try {
       await api(`/admins/${admin._id}`, { method: 'DELETE' });
       showToast('تم حذف حساب المشرف.');
@@ -809,7 +809,7 @@ export default function Settings() {
                           <Pencil className="h-3 w-3" />
                           <span>تعديل</span>
                         </motion.button>
-                        {admin.username !== 'drahmed' && (
+                        {admin.username !== 'docpoint' && admin.username !== 'drahmed' && (
                           <button
                             onClick={() => handleDeleteAdmin(admin)}
                             className="rounded-xl border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-semibold text-rose-600 hover:bg-rose-100"
@@ -869,7 +869,7 @@ export default function Settings() {
                   <input
                     value={editingAdmin.username}
                     onChange={(e) => setEditingAdmin({ ...editingAdmin, username: e.target.value })}
-                    disabled={editingAdmin.username === 'drahmed'}
+                    disabled={editingAdmin.username === 'docpoint' || editingAdmin.username === 'drahmed'}
                     className="mt-1.5 w-full rounded-xl border border-slate-200/80 bg-slate-50/60 p-2.5 text-sm text-slate-800 outline-none transition-all focus:border-sky-500 focus:bg-white focus:ring-2 focus:ring-sky-100 disabled:cursor-not-allowed disabled:opacity-60"
                     required
                   />

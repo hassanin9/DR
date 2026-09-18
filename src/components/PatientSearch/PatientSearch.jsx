@@ -236,7 +236,7 @@ export default function PatientSearch() {
     }
 
     const patientName = patient.fullName || 'عزيزي المريض';
-    const clinicName = patient.clinic?.name || 'عيادة د. أحمد الرفاعي';
+    const clinicName = patient.clinic?.name || 'عيادة Docpoint';
     const message = `مرحباً أستاذ/ة ${patientName}،\nنتمنى لكم دوام الصحة والعافية من فريق ${clinicName}.\nنسعد دائماً بالتواصل معكم وتقديم أفضل رعاية طبية.`;
 
     window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(message)}`, '_blank');

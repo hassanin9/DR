@@ -344,7 +344,7 @@ export default function Login() {
                 onChange={handleChange}
                 onFocus={() => setFocusedField('username')}
                 onBlur={() => setFocusedField(null)}
-                placeholder="username أو dr.ahmed"
+                placeholder="username "
                 className="w-full rounded-2xl border border-slate-200/80 bg-white/85 py-3.5 pr-11 pl-4 text-sm font-medium text-slate-800 placeholder:text-slate-400 shadow-2xs transition-all duration-200 hover:bg-white hover:border-slate-300 focus:bg-white focus:border-sky-500 focus:outline-none focus:ring-4 focus:ring-sky-100"
               />
               <User

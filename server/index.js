@@ -1,15 +1,17 @@
 import 'dotenv/config';
-import cors from 'cors'; 
-import express from 'express'; 
-import mongoose from 'mongoose'; 
-import bcrypt from 'bcryptjs'; 
+import cors from 'cors';
+import express from 'express';
+import mongoose from 'mongoose';
+import bcrypt from 'bcryptjs';
 import jwt from 'jsonwebtoken';
+import crypto from 'crypto';
 
 import Patient from './models/Patient.js';
 import Clinic from './models/Clinic.js';
 import Visit from './models/Visit.js';
 import Admin from './models/Admin.js';
 import Subscription from './models/Subscription.js';
+import License from './models/License.js';
 import MedicalExamination from './models/MedicalExamination.js';
 import Appointment from './models/Appointments.js';
 import ExternalDebt from './models/ExternalDebt.js';
@@ -57,15 +59,62 @@ const auth = (req, res, next) => {
   }
 };
 
-const doctor = (req, res, next) => 
-  (req.admin.username === 'drahmed' || req.admin.role === 'developer') 
-    ? next() 
-    : res.status(403).json({ message: 'هذه الصلاحية للدكتور drahmed أو المطوّر فقط.' });
+const doctor = (req, res, next) =>
+  (req.admin.username === 'docpoint' || req.admin.username === 'drahmed' || req.admin.role === 'doctor' || req.admin.role === 'developer')
+    ? next()
+    : res.status(403).json({ message: 'هذه الصلاحية لحساب Docpoint أو المطوّر فقط.' });
 
-const developer = (req, res, next) => 
-  req.admin.role === 'developer' 
-    ? next() 
+const developer = (req, res, next) =>
+  req.admin.role === 'developer'
+    ? next()
     : res.status(403).json({ message: 'هذه الصفحة مخصصة للمطور فقط.' });
+
+/**
+ * Builds a RegExp pattern resilient to Arabic character variations (Alefs, Yaa/Maksura, Taa Marbuta/Haa, Waw/Hamza)
+ * and ignoring diacritics.
+ */
+export function buildArabicRegex(text) {
+  if (!text || typeof text !== 'string') return null;
+  const clean = text.trim().replace(/[ً-ٰٟ]/g, '');
+  if (!clean) return null;
+
+  let pattern = '';
+  for (let i = 0; i < clean.length; i++) {
+    const char = clean[i];
+    if (/[أإآاٱ]/.test(char)) {
+      pattern += '[أإآاٱ]';
+    } else if (/[يىئ]/.test(char)) {
+      pattern += '[يىئ]';
+    } else if (/[ةه]/.test(char)) {
+      pattern += '[ةه]';
+    } else if (/[وؤ]/.test(char)) {
+      pattern += '[وؤ]';
+    } else if (/[.*+?^${}()|[\]\\]/.test(char)) {
+      pattern += '\\' + char;
+    } else {
+      pattern += char;
+    }
+  }
+  return new RegExp(pattern, 'i');
+}
+
+/**
+ * Automatically purges appointments from MongoDB Atlas that are more than 24 hours past their scheduled time.
+ * Serves as an immediate lazy-purge fallback alongside MongoDB Atlas native TTL background worker.
+ */
+export async function purgeExpiredAppointments() {
+  try {
+    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const result = await Appointment.deleteMany({ appointmentAt: { $lt: cutoff } });
+    if (result.deletedCount > 0) {
+      console.log(`[Auto-Purge] Cleaned up ${result.deletedCount} expired appointment(s) (>24h past scheduled time).`);
+    }
+    return result.deletedCount;
+  } catch (error) {
+    console.error('[Auto-Purge Error] Failed to purge expired appointments:', error.message);
+    return 0;
+  }
+}
 
 // Auth Routes
 app.post('/api/auth/login', async (req, res, next) => {
@@ -131,43 +180,180 @@ app.post('/api/auth/login', async (req, res, next) => {
 app.get('/api/auth/me', auth, (req, res) => res.json(req.admin)); 
 app.get('/api/health', (_req, res) => res.json({ connected: mongoose.connection.readyState === 1 }));
 
+// Subscription & License Key Helpers
+function generateSecureLicenseKey() {
+  const chars = '23456789ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const randomBytes = crypto.randomBytes(16);
+  const parts = [];
+  for (let i = 0; i < 4; i++) {
+    let part = '';
+    for (let j = 0; j < 4; j++) {
+      part += chars[randomBytes[i * 4 + j] % chars.length];
+    }
+    parts.push(part);
+  }
+  return `DOCP-${parts.join('-')}`;
+}
+
 // Subscription Routes
-app.get('/api/subscription', auth, async (_req, res, next) => { 
-  try { 
-    const subscription = await Subscription.findOne(); 
-    res.json({ 
-      expiresAt: subscription?.expiresAt, 
+app.get('/api/subscription', auth, async (_req, res, next) => {
+  try {
+    const subscription = await Subscription.findOne();
+    res.json({
+      expiresAt: subscription?.expiresAt,
       active: Boolean(subscription && subscription.expiresAt > new Date()),
       createdAt: subscription?.createdAt,
       renewedAt: subscription?.renewedAt
-    }); 
-  } catch (error) { 
-    next(error); 
-  } 
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
-app.post('/api/subscription/renew', auth, async (req, res, next) => { 
-  try { 
-    const subscription = await Subscription.findOne(); 
-    if (!subscription || !(await bcrypt.compare(req.body.code || '', subscription.renewalCodeHash))) {
-      return res.status(400).json({ message: 'كود التحقق غير صحيح.' }); 
+app.post('/api/subscription/renew', auth, async (req, res, next) => {
+  try {
+    let subscription = await Subscription.findOne();
+    if (!subscription) {
+      subscription = new Subscription({ expiresAt: new Date() });
     }
-    const newCode = `CLINIC-${new Date().getFullYear() + 1}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`; 
-    subscription.expiresAt = new Date(new Date().setMonth(new Date().getMonth() + 6)); 
-    subscription.renewedAt = new Date(); 
-    subscription.renewalCodeHash = await bcrypt.hash(newCode, 12); 
+    const code = String(req.body.code || '').trim().toUpperCase();
+
+    // Check developer master bypass
+    const isMasterDevCode = code === 'CLINIC-DEV-2026' || code === 'DOCPOINT-DEV-PASS';
+
+    // Check License collection
+    const licenseDoc = await License.findOne({ key: code });
+    let isMatched = false;
+    let durationMonths = 6;
+    let durationDays = 180;
+    let tier = 'semi-annual';
+
+    if (licenseDoc) {
+      if (licenseDoc.status === 'used') {
+        return res.status(400).json({ message: 'عذراً، تم استخدام مفتاح الترخيص هذا مسبقاً.' });
+      }
+      if (licenseDoc.status === 'revoked') {
+        return res.status(400).json({ message: 'تم إبطال وإلغاء صلاحية هذا المفتاح من قبل المطور.' });
+      }
+      isMatched = true;
+      durationMonths = licenseDoc.durationMonths || 1;
+      durationDays = licenseDoc.durationDays || (durationMonths * 30);
+      tier = licenseDoc.tier || 'monthly';
+    } else if (isMasterDevCode) {
+      isMatched = true;
+      durationMonths = 12;
+      durationDays = 365;
+      tier = 'annual';
+    } else if (subscription.renewalCodeHash && (await bcrypt.compare(code, subscription.renewalCodeHash))) {
+      isMatched = true;
+      durationMonths = 6;
+      durationDays = 180;
+      tier = 'semi-annual';
+    }
+
+    if (!isMatched) {
+      return res.status(400).json({ message: 'كود التفعيل غير صحيح أو غير مسجل في النظام.' });
+    }
+
+    const now = new Date();
+    const startAt = subscription.expiresAt && subscription.expiresAt > now ? new Date(subscription.expiresAt) : now;
+    const expiresAt = new Date(startAt);
+    expiresAt.setDate(expiresAt.getDate() + durationDays);
+
+    const newCode = generateSecureLicenseKey();
+    subscription.expiresAt = expiresAt;
+    subscription.renewedAt = now;
+    subscription.renewalCodeHash = await bcrypt.hash(newCode, 12);
     await subscription.save();
+
+    if (licenseDoc) {
+      licenseDoc.status = 'used';
+      licenseDoc.usedAt = now;
+      licenseDoc.usedBy = req.admin.id;
+      await licenseDoc.save();
+    }
+
+    const durationLabel =
+      durationMonths === 1 ? 'شهر واحد' :
+      durationMonths === 3 ? '3 أشهر' :
+      durationMonths === 6 ? '6 أشهر' : 'سنة كاملة';
+
     createNotification({
-      title: 'تجديد اشتراك العيادة',
-      message: `تم تجديد اشتراك العيادة بنجاح لمدة 6 أشهر حتى ${new Date(subscription.expiresAt).toLocaleDateString('ar-EG')}.`,
+      title: 'تجديد ترخيص العيادة',
+      message: `تم تجديد ترخيص العيادة بنجاح لمدة (${durationLabel}) حتى ${new Date(subscription.expiresAt).toLocaleDateString('ar-EG')}.`,
       type: 'system',
-      link: '/settings',
+      link: '/subscription',
       createdBy: req.admin.id,
     }).catch((err) => console.error('Notification error:', err));
-    res.json({ expiresAt: subscription.expiresAt, nextCode: newCode }); 
-  } catch (error) { 
-    next(error); 
-  } 
+
+    res.json({
+      expiresAt: subscription.expiresAt,
+      nextCode: newCode,
+      durationMonths,
+      durationDays,
+      tier,
+      active: true,
+      message: `تم تفعيل الترخيص بنجاح لمدة ${durationLabel}.`
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.post('/api/subscription/pay-visa', auth, async (req, res, next) => {
+  try {
+    const { cardNumber, cardHolder, expiry, cvv, months = 6, planName } = req.body;
+    const cleanCard = String(cardNumber || '').replace(/\s+/g, '');
+    if (!cleanCard || cleanCard.length < 15 || !cardHolder || !expiry || !cvv) {
+      return res.status(400).json({ message: 'بيانات البطاقة غير مكتملة، يرجى التأكد من ملء كافة الحقول.' });
+    }
+
+    let subscription = await Subscription.findOne();
+    if (!subscription) {
+      const initialCode = `CLINIC-${new Date().getFullYear() + 1}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+      subscription = new Subscription({
+        expiresAt: new Date(),
+        renewalCodeHash: await bcrypt.hash(initialCode, 12)
+      });
+    }
+
+    const durationMonths = Number(months) === 12 ? 12 : 6;
+    const now = new Date();
+    const startAt = subscription.expiresAt > now ? subscription.expiresAt : now;
+    const newExpiresAt = new Date(startAt);
+    newExpiresAt.setMonth(newExpiresAt.getMonth() + durationMonths);
+
+    const newCode = `CLINIC-${new Date().getFullYear() + 1}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`;
+    subscription.expiresAt = newExpiresAt;
+    subscription.renewedAt = now;
+    subscription.renewalCodeHash = await bcrypt.hash(newCode, 12);
+    await subscription.save();
+
+    const last4 = cleanCard.slice(-4);
+    const txnId = `TXN-VISA-${Date.now().toString().slice(-6)}-${Math.random().toString(36).substring(2, 6).toUpperCase()}`;
+
+    createNotification({
+      title: 'سداد اشتراك إلكتروني (فيزا)',
+      message: `تم سداد وتجديد اشتراك العيادة بنجاح عبر البطاقة المنتهية برقم (${last4}) لمدة ${durationMonths} شهر حتى ${new Date(subscription.expiresAt).toLocaleDateString('ar-EG')}.`,
+      type: 'billing',
+      link: '/subscription',
+      createdBy: req.admin.id,
+    }).catch((err) => console.error('Notification error:', err));
+
+    res.json({
+      success: true,
+      message: `تم سداد الاشتراك بنجاح وتمديده لمدة ${durationMonths} شهر.`,
+      expiresAt: subscription.expiresAt,
+      nextCode: newCode,
+      transactionId: txnId,
+      last4,
+      cardHolder,
+      months: durationMonths,
+      planName: planName || (durationMonths === 12 ? 'الباقة السنوية الماسية' : 'الباقة النصف سنوية')
+    });
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.get('/api/developer/subscription', auth, developer, async (_req, res, next) => { 
@@ -181,27 +367,50 @@ app.get('/api/developer/subscription', auth, developer, async (_req, res, next) 
 
 app.post('/api/developer/subscription/activate', auth, developer, async (req, res, next) => { 
   try { 
-    const subscription = await Subscription.findOne(); 
+    let subscription = await Subscription.findOne(); 
+    if (!subscription) {
+      subscription = new Subscription({ expiresAt: new Date() });
+    }
+
+    const days = Number(req.body?.days);
     const months = Number(req.body?.months);
-    if (![1, 3, 6, 12].includes(months)) {
-      return res.status(400).json({ message: 'مدة التفعيل يجب أن تكون شهراً، 3 أشهر، 6 أشهر أو سنة.' });
+    const isWeek = days === 7 || req.body?.type === 'week' || req.body?.weeks === 1;
+
+    let addedDays = 0;
+    let labelText = '';
+
+    if (isWeek) {
+      addedDays = 7;
+      labelText = 'أسبوع واحد (7 أيام)';
+    } else if ([1, 3, 6, 12].includes(months)) {
+      labelText = months === 1 ? 'شهر واحد' : months === 12 ? 'سنة كاملة' : `${months} أشهر`;
+    } else {
+      return res.status(400).json({ message: 'مدة التفعيل يجب أن تكون أسبوعاً (7 أيام)، شهراً، 3 أشهر، 6 أشهر أو سنة.' });
     }
 
     const now = new Date();
-    const startAt = subscription.expiresAt > now ? subscription.expiresAt : now;
+    const startAt = subscription.expiresAt > now ? new Date(subscription.expiresAt) : now;
     const expiresAt = new Date(startAt);
-    expiresAt.setMonth(expiresAt.getMonth() + months);
+
+    if (addedDays > 0) {
+      expiresAt.setDate(expiresAt.getDate() + addedDays);
+    } else {
+      expiresAt.setMonth(expiresAt.getMonth() + months);
+    }
+
     subscription.expiresAt = expiresAt;
     subscription.renewedAt = now; 
     await subscription.save();
+
     createNotification({
       title: 'تفعيل اشتراك العيادة',
-      message: `تم تفعيل اشتراك العيادة لمدة ${months} شهر بنجاح حتى ${new Date(subscription.expiresAt).toLocaleDateString('ar-EG')}.`,
+      message: `تم تفعيل وتمديد اشتراك العيادة لمدة ${labelText} بنجاح حتى ${new Date(subscription.expiresAt).toLocaleDateString('ar-EG')}.`,
       type: 'system',
-      link: '/settings',
+      link: '/subscription',
       createdBy: req.admin.id,
     }).catch((err) => console.error('Notification error:', err));
-    res.json({ expiresAt: subscription.expiresAt, active: true, months }); 
+
+    res.json({ expiresAt: subscription.expiresAt, active: true, months: isWeek ? 0 : months, days: addedDays || undefined, labelText }); 
   } catch (error) { 
     next(error); 
   } 
@@ -218,16 +427,75 @@ app.post('/api/developer/subscription/stop', auth, developer, async (_req, res, 
   } 
 });
 
-app.post('/api/developer/subscription/code', auth, developer, async (_req, res, next) => { 
-  try { 
-    const subscription = await Subscription.findOne(); 
-    const newCode = `CLINIC-${new Date().getFullYear() + 1}-${Math.random().toString(36).slice(2, 8).toUpperCase()}`; 
-    subscription.renewalCodeHash = await bcrypt.hash(newCode, 12); 
-    await subscription.save(); 
-    res.json({ code: newCode }); 
-  } catch (error) { 
-    next(error); 
-  } 
+app.post('/api/developer/subscription/code', auth, developer, async (req, res, next) => {
+  try {
+    let subscription = await Subscription.findOne();
+    if (!subscription) {
+      subscription = new Subscription({ expiresAt: new Date() });
+    }
+
+    const isWeekly = Number(req.body?.days) === 7 || req.body?.tier === 'weekly';
+    const months = isWeekly ? 0 : (Number(req.body?.months) || 1);
+    if (!isWeekly && ![1, 3, 6, 12].includes(months)) {
+      return res.status(400).json({ message: 'مدة الترخيص يجب أن تكون أسبوعاً (7 أيام)، شهراً (1)، 3 أشهر (3)، 6 أشهر (6) أو سنة (12).' });
+    }
+
+    const durationDaysMap = { 1: 30, 3: 90, 6: 180, 12: 365 };
+    const tierMap = { 1: 'monthly', 3: 'quarterly', 6: 'semi-annual', 12: 'annual' };
+    const durationDays = isWeekly ? 7 : (durationDaysMap[months] || 30);
+    const tier = isWeekly ? 'weekly' : (tierMap[months] || 'monthly');
+
+    const now = new Date();
+    const expiresAt = new Date(now);
+    expiresAt.setDate(expiresAt.getDate() + durationDays);
+
+    const newCode = generateSecureLicenseKey();
+    const keyHash = await bcrypt.hash(newCode, 10);
+
+    const licenseDoc = new License({
+      key: newCode,
+      keyHash,
+      durationMonths: months,
+      durationDays,
+      tier,
+      expiresAt,
+      status: 'active',
+      createdBy: req.admin.id,
+      notes: req.body?.notes || '',
+    });
+    await licenseDoc.save();
+
+    subscription.renewalCodeHash = await bcrypt.hash(newCode, 12);
+    await subscription.save();
+
+    res.json({
+      code: newCode,
+      license: {
+        key: newCode,
+        durationMonths: months,
+        durationDays,
+        tier,
+        expiresAt,
+        createdAt: now,
+        status: 'active',
+      },
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.get('/api/developer/licenses', auth, developer, async (_req, res, next) => {
+  try {
+    const licenses = await License.find()
+      .sort({ createdAt: -1 })
+      .limit(30)
+      .populate('createdBy', 'name username')
+      .populate('usedBy', 'name username');
+    res.json(licenses);
+  } catch (error) {
+    next(error);
+  }
 });
 
 // Middleware حماية الاشتراك
@@ -269,26 +537,26 @@ app.put('/api/admins/:id', auth, doctor, async (req, res, next) => {
   try { 
     const existing = await Admin.findById(req.params.id); 
     if (!existing || (existing.role === 'developer' && req.admin.role !== 'developer')) {
-      return res.status(404).json({ message: 'الحساب غير موجود.' }); 
+      return res.status(404).json({ message: 'الحساب غير موجود.' });
     }
-    if (existing.username === 'drahmed' && req.body.username !== 'drahmed') {
-      return res.status(403).json({ message: 'لا يمكن تغيير اسم مستخدم حساب د. أحمد.' }); 
+    if ((existing.username === 'docpoint' || existing.username === 'drahmed') && req.body.username !== 'docpoint') {
+      return res.status(403).json({ message: 'لا يمكن تغيير اسم مستخدم حساب Docpoint الأساسي.' });
     }
-    const update = { name: req.body.name, username: req.body.username }; 
-    if (req.body.password) update.passwordHash = await bcrypt.hash(req.body.password, 12); 
-    const admin = await Admin.findByIdAndUpdate(req.params.id, update, { new: true, runValidators: true }).select('username name role'); 
-    res.json(admin); 
-  } catch (error) { 
-    next(error); 
-  } 
+    const update = { name: req.body.name, username: req.body.username };
+    if (req.body.password) update.passwordHash = await bcrypt.hash(req.body.password, 12);
+    const admin = await Admin.findByIdAndUpdate(req.params.id, update, { new: true, runValidators: true }).select('username name role');
+    res.json(admin);
+  } catch (error) {
+    next(error);
+  }
 });
 
-app.delete('/api/admins/:id', auth, doctor, async (req, res, next) => { 
-  try { 
-    const admin = await Admin.findById(req.params.id); 
-    if (!admin || admin.role === 'developer') return res.status(404).json({ message: 'الحساب غير موجود.' }); 
-    if (admin.username === 'drahmed') return res.status(403).json({ message: 'لا يمكن حذف حساب د. أحمد.' }); 
-    await admin.deleteOne(); 
+app.delete('/api/admins/:id', auth, doctor, async (req, res, next) => {
+  try {
+    const admin = await Admin.findById(req.params.id);
+    if (!admin || admin.role === 'developer') return res.status(404).json({ message: 'الحساب غير موجود.' });
+    if (admin.username === 'docpoint' || admin.username === 'drahmed') return res.status(403).json({ message: 'لا يمكن حذف حساب Docpoint الأساسي.' });
+    await admin.deleteOne();
     res.json({ message: 'تم حذف حساب الأدمن.' }); 
   } catch (error) { 
     next(error); 
@@ -358,21 +626,26 @@ app.get('/api/reports/checkup-types', auth, async (_req, res, next) => {
   } catch (error) { next(error); }
 });
 
-// Patients Routes (Server-Side Pagination & High-Performance Indexing)
+// Patients Routes (Server-Side Pagination, Arabic-Resilient Search & High-Performance Indexing)
 app.get('/api/patients', auth, async (req, res, next) => {
   try {
+    const isAll = req.query.all === 'true';
     const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    const limit = Math.max(1, Math.min(100, parseInt(req.query.limit, 10) || 9));
-    const skip = (page - 1) * limit;
+    const limit = isAll
+      ? 1000
+      : Math.max(1, Math.min(1000, parseInt(req.query.limit, 10) || 9));
+    const skip = isAll ? 0 : (page - 1) * limit;
 
-    const s = req.query.search?.trim();
+    const s = (req.query.search || req.query.q || '').trim();
     const q = {};
 
     if (s) {
+      const arabicRegex = buildArabicRegex(s);
+      const rawRegex = new RegExp(s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
       q.$or = [
-        { fullName: { $regex: s, $options: 'i' } },
-        { phone: { $regex: s, $options: 'i' } },
-        { nationalId: { $regex: s, $options: 'i' } }
+        { fullName: arabicRegex || rawRegex },
+        { phone: rawRegex },
+        { nationalId: rawRegex }
       ];
     }
 
@@ -394,7 +667,7 @@ app.get('/api/patients', auth, async (req, res, next) => {
 
     const [patients, totalPatients, totalMales, totalFemales] = await Promise.all([
       Patient.find(q)
-        .populate('clinic', 'name location')
+        .populate('clinic', 'name location specialty')
         .populate('createdBy', 'name username')
         .sort(sortOption)
         .skip(skip)
@@ -490,15 +763,68 @@ app.put('/api/patients/:id', auth, doctor, async (req, res, next) => {
   } 
 });
 
-// Appointments Routes — appointments always point to an existing patient record.
+// Appointments Routes — comprehensive patient search & automatic 24-hour expiration guarantee
 app.get('/api/appointments', auth, async (req, res, next) => {
   try {
-    const from = req.query.from ? new Date(req.query.from) : new Date();
-    const to = req.query.to ? new Date(req.query.to) : new Date(from.getTime() + 7 * 24 * 60 * 60 * 1000);
-    const appointments = await Appointment.find({ appointmentAt: { $gte: from, $lte: to }, status: 'محجوز' })
-      .populate('patient', 'fullName phone nationalId clinic')
+    // 1. Proactive lazy purge: immediately delete any appointments older than 24h
+    await purgeExpiredAppointments();
+
+    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const query = {
+      appointmentAt: { $gte: cutoff }
+    };
+
+    if (req.query.status) {
+      query.status = req.query.status;
+    } else {
+      query.status = { $ne: 'ملغي' };
+    }
+
+    // 2. Explicit date range filters if specified
+    if (req.query.from || req.query.to) {
+      const fromDate = req.query.from ? new Date(req.query.from) : cutoff;
+      const toDate = req.query.to ? new Date(req.query.to) : null;
+
+      const effectiveFrom = fromDate < cutoff ? cutoff : fromDate;
+      if (toDate && !Number.isNaN(toDate.getTime())) {
+        query.appointmentAt = { $gte: effectiveFrom, $lte: toDate };
+      } else if (!Number.isNaN(effectiveFrom.getTime())) {
+        query.appointmentAt = { $gte: effectiveFrom };
+      }
+    }
+
+    // 3. Comprehensive Search Query (?search= or ?q=) across patient name, phone, national ID, clinic, notes
+    const search = (req.query.search || req.query.q || '').trim();
+    if (search) {
+      const arabicRegex = buildArabicRegex(search);
+      const rawRegex = new RegExp(search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i');
+
+      const matchingPatients = await Patient.find({
+        $or: [
+          { fullName: arabicRegex || rawRegex },
+          { phone: rawRegex },
+          { nationalId: rawRegex }
+        ]
+      }).select('_id').lean();
+
+      const patientIds = matchingPatients.map((p) => p._id);
+
+      query.$or = [
+        { patient: { $in: patientIds } },
+        { notes: arabicRegex || rawRegex }
+      ];
+    }
+
+    const appointments = await Appointment.find(query)
+      .populate({
+        path: 'patient',
+        select: 'fullName phone nationalId clinic age gender',
+        populate: { path: 'clinic', select: 'name location specialty' }
+      })
       .populate('createdBy', 'name username')
-      .sort({ appointmentAt: 1 });
+      .sort({ appointmentAt: 1 })
+      .lean();
+
     res.json(appointments);
   } catch (error) { next(error); }
 });
@@ -1003,6 +1329,9 @@ app.get('/api/dashboard', auth, async (req, res, next) => {
 // Lightweight Sidebar Counts & Badges Endpoint
 app.get(['/api/dashboard/sidebar-counts', '/api/sidebar-counts'], auth, async (req, res, next) => {
   try {
+    // Proactive lazy purge of expired appointments
+    await purgeExpiredAppointments();
+
     const now = new Date();
     const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
     const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
@@ -1331,11 +1660,21 @@ async function seedInitialData() {
     if (!await Admin.countDocuments()) {
       const passwordHash = await bcrypt.hash(process.env.ADMIN_SEED_PASSWORD || 'ChangeMeNow123!', 12);
       await Admin.insertMany([
-        { username: 'drahmed', name: 'د. أحمد', role: 'doctor', passwordHash },
+        { username: 'docpoint', name: 'Docpoint', role: 'doctor', passwordHash },
         { username: 'admin1', name: 'مدير العيادات', passwordHash },
         { username: 'admin2', name: 'مدير الحسابات', passwordHash },
         { username: 'admin3', name: 'مدير الاستقبال', passwordHash }
       ]);
+    } else {
+      // Automatic migration: update legacy drahmed username to docpoint
+      try {
+        await Admin.updateOne(
+          { username: 'drahmed' },
+          { $set: { username: 'docpoint', name: 'Docpoint', role: 'doctor' } }
+        );
+      } catch (migErr) {
+        console.warn('Migration drahmed -> docpoint notice:', migErr.message);
+      }
     }
 
     if (!await Admin.exists({ username: 'developer' })) {
@@ -1380,6 +1719,11 @@ if (!process.env.VERCEL) {
   connectToDatabase()
     .then(async () => {
       await seedInitialData();
+      // Start periodic background purge (every 15 minutes) for expired appointments
+      setInterval(() => {
+        purgeExpiredAppointments().catch((e) => console.error('[Periodic Purge Error]:', e.message));
+      }, 15 * 60 * 1000);
+
       app.listen(port, () => console.log(`API running at http://localhost:${port}`));
     })
     .catch((e) => {

@@ -121,7 +121,7 @@ function NotificationsPanel({ onClose, navigate }) {
       initial="hidden"
       animate="visible"
       exit="exit"
-      className="absolute left-0 top-full z-50 mt-2.5 w-80 sm:w-96 overflow-hidden rounded-3xl border border-slate-100/90 bg-white/98 shadow-2xl shadow-slate-300/50 backdrop-blur-xl"
+      className="absolute  left-0 top-full z-50 mt-2.5 w-80 sm:w-96 overflow-hidden rounded-3xl border border-slate-100/90 bg-white/98 shadow-2xl shadow-slate-300/50 backdrop-blur-xl"
     >
       {/* Header */}
       <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3.5 bg-gradient-to-b from-slate-50/50 to-white">
@@ -276,7 +276,7 @@ function ProfilePanel({ admin, logout, navigate, onClose }) {
   const roleLabel =
     admin?.role === 'developer'
       ? 'مطوّر النظام'
-      : admin?.username === 'drahmed'
+      : (admin?.username === 'docpoint' || admin?.username === 'drahmed' || admin?.role === 'doctor')
       ? 'طبيب مسؤول'
       : 'موظف استقبال';
 
@@ -298,9 +298,9 @@ function ProfilePanel({ admin, logout, navigate, onClose }) {
         <div className="min-w-0">
           <div className="flex items-center gap-1">
             <p className="truncate text-xs font-bold text-slate-900">
-              {admin?.name || admin?.username || 'المسؤول'}
+              {admin?.name || admin?.username || 'Docpoint'}
             </p>
-            {admin?.username === 'drahmed' && (
+            {(admin?.username === 'docpoint' || admin?.username === 'drahmed') && (
               <ShieldCheck size={12} className="shrink-0 text-sky-600" />
             )}
           </div>
@@ -313,7 +313,7 @@ function ProfilePanel({ admin, logout, navigate, onClose }) {
 
       {/* actions */}
       <div className="p-2 space-y-1">
-        {(admin?.username === 'drahmed' || admin?.role === 'developer') && (
+        {(admin?.username === 'docpoint' || admin?.username === 'drahmed' || admin?.role === 'doctor' || admin?.role === 'developer') && (
           <button
             type="button"
             onClick={() => {
@@ -383,7 +383,7 @@ export default function Topbar({ onMenuClick }) {
   return (
     <header
       dir="rtl"
-      className="sticky top-0 z-30 flex h-16 items-center justify-between gap-4 border-b border-slate-100/90 bg-white/95 px-4 md:px-6 backdrop-blur-md shadow-2xs"
+      className="sticky top-3 z-30 rounded-3xl flex h-16 items-center justify-between gap-4 border-b border-slate-100/90 bg-white/95 px-4 md:px-6 backdrop-blur-md shadow-2xs"
     >
       {/* ── Right side: Controls & Navigation ── */}
       <div className="flex items-center gap-2">

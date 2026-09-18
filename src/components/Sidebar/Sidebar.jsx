@@ -42,7 +42,7 @@ const NAV_SECTIONS = [
     restricted: true,
     items: [
       { name: 'لوحة الحسابات والمالية', path: '/finance', icon: CreditCard },
-      { name: 'الإحصائيات السريرية', path: '/reports', icon: BarChart3, statKey: 'reports', badgeColor: '#3B66F5', restricted: true },
+      { name: 'الإحصائيات ', path: '/reports', icon: BarChart3, statKey: 'reports', badgeColor: '#3B66F5', restricted: true },
       { name: 'المديونيات والأموال', path: '/Indebtedness', icon: Wallet, statKey: 'debts', badgeColor: '#FBA774' },
       { name: 'إعدادات العيادة', path: '/settings', icon: Settings },
     ],
@@ -255,7 +255,7 @@ function SubscriptionWidget({ subscription, collapsed }) {
     return (
       <div className="mb-2.5 hidden lg:flex justify-center">
         <NavLink
-          to="/settings"
+          to="/subscription"
           title={`اشتراك العيادة: ${remainingText} (${percent}% متبقي)`}
           className="group relative flex h-10 w-10 flex-col items-center justify-center rounded-2xl border border-slate-100 bg-slate-50/90 p-1 transition hover:bg-slate-100 hover:shadow-xs"
         >
@@ -312,15 +312,13 @@ function SubscriptionWidget({ subscription, collapsed }) {
       {/* Bottom info: Percentage and Renew link */}
       <div className="mt-2 flex items-center justify-between text-[10.5px] font-medium text-slate-400">
         <span>{isExpired ? 'اشتراك غير نشط' : `${percent}% متبقي`}</span>
-        <a
-          href="https://wa.me/201003154481"
-          target="_blank"
-          rel="noopener noreferrer"
+        <NavLink
+          to="/subscription"
           className="inline-flex items-center gap-0.5 font-bold text-sky-600 transition hover:text-sky-800 hover:underline"
         >
           <span>{isExpired ? 'تفعيل الآن' : 'تجديد'}</span>
           <ArrowUpRight size={11} />
-        </a>
+        </NavLink>
       </div>
     </div>
   );
@@ -338,13 +336,13 @@ export default function Sidebar({
   const { counts: stats, loading: statsLoading } = useSidebarStats();
   const sidebarRef = useRef(null);
 
-  const isAllowed = admin?.username === 'drahmed' || admin?.role === 'developer';
+  const isAllowed = admin?.username === 'docpoint' || admin?.username === 'drahmed' || admin?.role === 'doctor' || admin?.role === 'developer';
   const isDev = admin?.role === 'developer';
 
   const roleLabel =
     admin?.role === 'developer'
       ? 'مطوّر النظام'
-      : admin?.username === 'drahmed'
+      : (admin?.username === 'docpoint' || admin?.username === 'drahmed' || admin?.role === 'doctor')
         ? 'طبيب أخصائي'
         : 'موظف استقبال';
 
@@ -500,7 +498,7 @@ export default function Sidebar({
                 {/* User Info */}
                 <div className="min-w-0">
                   <p className="truncate text-xs font-bold text-slate-900 leading-tight">
-                    {admin?.name || admin?.username || 'د. أحمد الرفاعي'}
+                    {admin?.name || admin?.username || 'Docpoint'}
                   </p>
                   <p className="truncate text-[10.5px] font-medium text-slate-400 mt-0.5">
                     {admin?.username ? `${admin.username}@clinic.com` : roleLabel}
