@@ -6,9 +6,11 @@ import mongoose from 'mongoose';
  */
 const MONGOOSE_OPTIONS = {
   bufferCommands: false,
-  maxPoolSize: 10,
-  minPoolSize: 2,
-  serverSelectionTimeoutMS: 10000,
+  // Keep the per-instance pool small because Vercel can scale horizontally.
+  maxPoolSize: 5,
+  minPoolSize: 0,
+  serverSelectionTimeoutMS: 5000,
+  connectTimeoutMS: 5000,
   socketTimeoutMS: 45000,
   family: 4,
 };
@@ -26,7 +28,7 @@ if (!cached) {
 /**
  * Connect with retry logic and exponential backoff for network resilience
  */
-async function connectWithRetry(uri, options, maxRetries = 3, initialDelay = 1000) {
+async function connectWithRetry(uri, options, maxRetries = 2, initialDelay = 500) {
   let delay = initialDelay;
   for (let attempt = 1; attempt <= maxRetries; attempt++) {
     try {

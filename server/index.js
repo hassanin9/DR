@@ -35,7 +35,7 @@ app.use(async (req, res, next) => {
     next();
   } catch (error) {
     console.error('[DB Middleware] Database connection failure:', error.message);
-    res.status(500).json({ error: 'Database connection failure. Please try again.' });
+    res.status(503).json({ error: 'Database temporarily unavailable. Please try again.' });
   }
 });
 
@@ -3081,8 +3081,8 @@ async function seedInitialData() {
   }
 }
 
-// Local server startup
-if (!process.env.VERCEL) {
+// Local server startup only; Vercel imports the Express app as a function handler.
+if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
   if (!process.env.MONGODB_URI || !process.env.JWT_SECRET) {
     console.warn('تنبيه: تأكد من ضبط MONGODB_URI و JWT_SECRET في ملف .env');
   }
