@@ -1,4 +1,4 @@
-import { useState, useContext } from 'react';
+import { useState, useContext, useEffect } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { AuthContext } from '../../AuthProvider';
@@ -218,6 +218,21 @@ export default function Login() {
   const navigate = useNavigate();
   const auth = useContext(AuthContext);
 
+  const hasActiveSession = Boolean(
+    auth?.isAuthenticated ||
+    auth?.admin ||
+    localStorage.getItem('token') ||
+    localStorage.getItem('docpoint_token') ||
+    localStorage.getItem('clinicToken') ||
+    sessionStorage.getItem('clinicToken')
+  );
+
+  useEffect(() => {
+    if (hasActiveSession) {
+      navigate('/', { replace: true });
+    }
+  }, [hasActiveSession, navigate]);
+
   const [showPassword, setShowPassword] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [formData, setFormData] = useState({ username: '', password: '', rememberMe: false });
@@ -427,9 +442,7 @@ export default function Login() {
               <span>تذكر بيانات الدخول</span>
             </label>
 
-            <span className="text-[11px] font-medium text-slate-400 hover:text-sky-600 transition cursor-pointer">
-              نسيت كلمة المرور؟
-            </span>
+           
           </div>
 
           {/* Submit Action Button (Signature Clinical Sky/Blue Gradient) */}

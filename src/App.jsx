@@ -19,8 +19,12 @@ import SubscriptionProvider, { SubscriptionContext } from './SubscriptionProvide
 import SubscriptionRenewal from './components/SubscriptionRenewal/SubscriptionRenewal';
 import DeveloperConsole from './components/DeveloperConsole/DeveloperConsole';
 import Appointments from './components/Appointments/Appointments';
+import Booking from './components/Booking/Booking';
 import Indebtedness from './components/Indebtedness/Indebtedness';
 import NotificationProvider from './NotificationContext';
+import PublicRoute from './components/PublicRoute/PublicRoute';
+
+import { isDocpointOrDoctor, hasAccess, getEffectiveRole } from './utils/auth';
 
 const UnderDevelopment = () => (
   <div className="grid min-h-[45vh] place-items-center rounded-3xl border border-dashed border-slate-300 bg-white p-8 text-center">
@@ -34,11 +38,32 @@ const UnderDevelopment = () => (
 
 function AnimatedRoutes() {
   const location = useLocation();
-  const { isAuthenticated, admin } = useContext(AuthContext);
+  const { isAuthenticated, admin, effectiveRole } = useContext(AuthContext);
   const { subscription } = useContext(SubscriptionContext);
-  const isDoctor = admin?.username === 'docpoint'   || admin?.role === 'developer';
+  const currentRole = effectiveRole || getEffectiveRole(admin);
+  const isDoctor = isDocpointOrDoctor(currentRole);
+  const isAdminUser = hasAccess(currentRole, 'admin');
 
-  if (isAuthenticated && subscription && !subscription.active) return <Routes><Route path="/developer" element={admin?.role === 'developer' ? <DeveloperConsole /> : <SubscriptionRenewal />} /><Route path="*" element={<SubscriptionRenewal />} /></Routes>;
+  // إتاحة مسار الحجز العام دون أي قيود على حالة الاشتراك
+  if (location.pathname.toLowerCase() === '/booking') {
+    return (
+      <Routes>
+        <Route path="/booking" element={<Booking />} />
+      </Routes>
+    );
+  }
+
+  if (isAuthenticated && subscription && !subscription.active) {
+    return (
+      <Routes>
+        <Route
+          path="/developer"
+          element={admin?.role === 'developer' ? <DeveloperConsole /> : <SubscriptionRenewal />}
+        />
+        <Route path="*" element={<SubscriptionRenewal />} />
+      </Routes>
+    );
+  }
 
   return (
     <AnimatePresence mode="wait">
@@ -50,20 +75,74 @@ function AnimatedRoutes() {
         transition={{ duration: 0.2 }}
       >
         <Routes location={location}>
+          {/* مسار حجز المواعيد العام للمرضى أونلاين */}
+          <Route path="/booking" element={<Booking />} />
+
           <Route path="/" element={isAuthenticated ? <Home /> : <Navigate to="/Login" replace />} />
-          <Route path="/Login" element={<Login />} />
-          <Route path="/developer" element={admin?.role === 'developer' ? <DeveloperConsole /> : <Navigate to="/" replace />} />
-          <Route path="/register" element={isAuthenticated ? <PatientRegistration /> : <Navigate to="/Login" replace />} />
-          <Route path="/search" element={isAuthenticated ? <PatientSearch /> : <Navigate to="/Login" replace />} />
-          <Route path="/appointments" element={isAuthenticated ? <Appointments /> : <Navigate to="/Login" replace />} />
-          <Route path="/finance" element={isDoctor ? <FinancialDashboard /> : <Navigate to="/register" replace />} />
-          <Route path="/Indebtedness" element={isDoctor ? <Indebtedness /> : <Navigate to="/register" replace />} />
-          <Route path="/indebtedness" element={isDoctor ? <Indebtedness /> : <Navigate to="/register" replace />} />
-          <Route path="/patient-profile/:id" element={isAuthenticated ? <PatientProfile /> : <Navigate to="/Login" replace />} />
-          <Route path="/operations" element={isAuthenticated ? <UnderDevelopment /> : <Navigate to="/Login" replace />} />
-          <Route path="/reports" element={isDoctor ? <Reports /> : <Navigate to="/register" replace />} />
-          <Route path="/settings" element={isDoctor ? <Settings /> : <Navigate to="/register" replace />} />
-          <Route path="/subscription" element={isDoctor ? <SubscriptionRenewal /> : <Navigate to="/register" replace />} />
+          <Route
+            path="/Login"
+            element={
+              <PublicRoute>
+                <Login />
+              </PublicRoute>
+            }
+          />
+          <Route
+            path="/login"
+            element={
+              <PublicRoute>
+                <Login />
+              </PublicRoute>
+            }
+          />
+          <Route
+            path="/developer"
+            element={admin?.role === 'developer' ? <DeveloperConsole /> : <Navigate to="/" replace />}
+          />
+          <Route
+            path="/register"
+            element={isAuthenticated ? <PatientRegistration /> : <Navigate to="/Login" replace />}
+          />
+          <Route
+            path="/search"
+            element={isAuthenticated ? <PatientSearch /> : <Navigate to="/Login" replace />}
+          />
+          <Route
+            path="/appointments"
+            element={isAuthenticated ? <Appointments /> : <Navigate to="/Login" replace />}
+          />
+          <Route
+            path="/finance"
+            element={isDoctor ? <FinancialDashboard /> : <Navigate to="/register" replace />}
+          />
+          <Route
+            path="/Indebtedness"
+            element={isDoctor ? <Indebtedness /> : <Navigate to="/register" replace />}
+          />
+          <Route
+            path="/indebtedness"
+            element={isDoctor ? <Indebtedness /> : <Navigate to="/register" replace />}
+          />
+          <Route
+            path="/patient-profile/:id"
+            element={isAuthenticated ? <PatientProfile /> : <Navigate to="/Login" replace />}
+          />
+          <Route
+            path="/operations"
+            element={isAuthenticated ? <UnderDevelopment /> : <Navigate to="/Login" replace />}
+          />
+          <Route
+            path="/reports"
+            element={isDoctor ? <Reports /> : <Navigate to="/register" replace />}
+          />
+          <Route
+            path="/settings"
+            element={isDoctor ? <Settings /> : <Navigate to="/" replace />}
+          />
+          <Route
+            path="/subscription"
+            element={isDoctor ? <SubscriptionRenewal /> : <Navigate to="/register" replace />}
+          />
           <Route path="*" element={<Navigate to={isAuthenticated ? '/' : '/Login'} replace />} />
         </Routes>
       </motion.div>
@@ -81,12 +160,18 @@ function Layout() {
     }
   });
   const { isAuthenticated } = useContext(AuthContext);
+  const location = useLocation();
+
+  // التحقق مما إذا كانت الصفحة الحالية هي صفحة الحجز العامة
+  const isPublicBooking = location.pathname.toLowerCase() === '/booking';
+  const showNav = isAuthenticated && !isPublicBooking;
 
   const toggleSidebarCollapse = () => {
     setSidebarCollapsed((prev) => {
       const next = !prev;
       try {
         localStorage.setItem('clinic_sidebar_collapsed', String(next));
+        window.dispatchEvent(new CustomEvent('sidebarCollapseChange', { detail: { collapsed: next } }));
       } catch {}
       return next;
     });
@@ -94,7 +179,7 @@ function Layout() {
 
   return (
     <div className="min-h-screen bg-slate-50 text-slate-900" dir="rtl">
-      {isAuthenticated && (
+      {showNav && (
         <Sidebar
           open={menuOpen}
           onClose={() => setMenuOpen(false)}
@@ -104,11 +189,11 @@ function Layout() {
       )}
       <div
         className={`min-h-screen transition-[margin] duration-300 ease-[cubic-bezier(.22,1,.36,1)] ${
-          isAuthenticated ? (sidebarCollapsed ? 'lg:mr-24' : 'lg:mr-72') : ''
+          showNav ? (sidebarCollapsed ? 'lg:mr-24' : 'lg:mr-72') : ''
         }`}
       >
-        {isAuthenticated && <Topbar onMenuClick={() => setMenuOpen(true)} />}
-        <main className="">
+        {showNav && <Topbar onMenuClick={() => setMenuOpen(true)} />}
+        <main>
           <AnimatedRoutes />
         </main>
       </div>

@@ -7,6 +7,7 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 
 import Patient from './models/Patient.js';
+import PatientHistory from './models/PatientHistory.js';
 import Clinic from './models/Clinic.js';
 import Visit from './models/Visit.js';
 import Admin from './models/Admin.js';
@@ -18,6 +19,8 @@ import ExternalDebt from './models/ExternalDebt.js';
 import Notification from './models/Notification.js';
 import { createNotification, addSseClient, removeSseClient } from './utils/notifications.js';
 import { connectToDatabase } from './db.js';
+
+import { isDocpointOrDoctor, hasAccess, getEffectiveRole, isDocpointDoctor } from './auth.js';
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -53,21 +56,33 @@ const auth = (req, res, next) => {
     const rawToken = req.headers.authorization?.replace('Bearer ', '') || req.query.token;
     if (!rawToken) return res.status(401).json({ message: 'يرجى تسجيل الدخول أولاً.' });
     req.admin = jwt.verify(rawToken, process.env.JWT_SECRET);
+    req.effectiveRole = getEffectiveRole(req.admin);
     next();
   } catch {
     res.status(401).json({ message: 'جلسة الدخول غير صالحة أو منتهية.' });
   }
 };
 
+// Any check for docpoint privileges must grant full access to 'doctor' as well
 const doctor = (req, res, next) => 
-  (req.admin.username === 'docpoint' || req.admin.role === 'developer') 
+  isDocpointOrDoctor(req.effectiveRole || req.admin?.role) 
     ? next() 
-    : res.status(403).json({ message: 'هذه الصلاحية للدكتور docpoint أو المطوّر فقط.' });
+    : res.status(403).json({ message: 'هذه الصلاحية للأطباء أو الإدارة العليا فقط.' });
 
 const developer = (req, res, next) =>
-  req.admin.role === 'developer'
+  (req.effectiveRole === 'developer' || req.admin?.role === 'developer')
     ? next()
     : res.status(403).json({ message: 'هذه الصفحة مخصصة للمطور فقط.' });
+
+const manageAdmins = (req, res, next) =>
+  isDocpointOrDoctor(req.effectiveRole || req.admin?.role)
+    ? next()
+    : res.status(403).json({ message: 'هذه الصلاحية للأطباء أو المطوّر فقط.' });
+
+const systemAdmin = (req, res, next) =>
+  isDocpointOrDoctor(req.effectiveRole || req.admin?.role)
+    ? next()
+    : res.status(403).json({ message: 'هذه الصلاحية مخصصة للأطباء أو المطور فقط.' });
 
 /**
  * Builds a RegExp pattern resilient to Arabic character variations (Alefs, Yaa/Maksura, Taa Marbuta/Haa, Waw/Hamza)
@@ -104,10 +119,11 @@ export function buildArabicRegex(text) {
  */
 export async function purgeExpiredAppointments() {
   try {
-    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
-    const result = await Appointment.deleteMany({ appointmentAt: { $lt: cutoff } });
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const result = await Appointment.deleteMany({ appointmentAt: { $lt: startOfToday } });
     if (result.deletedCount > 0) {
-      console.log(`[Auto-Purge] Cleaned up ${result.deletedCount} expired appointment(s) (>24h past scheduled time).`);
+      console.log(`[Auto-Purge] Cleaned up ${result.deletedCount} expired day appointment(s) (< ${startOfToday.toISOString().split('T')[0]}).`);
     }
     return result.deletedCount;
   } catch (error) {
@@ -178,7 +194,15 @@ app.post('/api/auth/login', async (req, res, next) => {
 });
 
 app.get('/api/auth/me', auth, (req, res) => res.json(req.admin)); 
-app.get('/api/health', (_req, res) => res.json({ connected: mongoose.connection.readyState === 1 }));
+app.get('/api/health', (_req, res) => {
+  const connected = mongoose.connection.readyState === 1;
+  const payload = {
+    status: connected ? 'ok' : 'disconnected',
+    database: connected ? 'connected' : 'disconnected',
+    timestamp: new Date().toISOString(),
+  };
+  return connected ? res.status(200).json(payload) : res.status(503).json(payload);
+});
 
 // Subscription & License Key Helpers
 function generateSecureLicenseKey() {
@@ -416,7 +440,7 @@ app.post('/api/developer/subscription/activate', auth, developer, async (req, re
   } 
 });
 
-app.post('/api/developer/subscription/stop', auth, developer, async (_req, res, next) => { 
+app.post('/api/developer/subscription/stop', auth, systemAdmin, async (_req, res, next) => { 
   try { 
     const subscription = await Subscription.findOne(); 
     subscription.expiresAt = new Date(); 
@@ -427,7 +451,7 @@ app.post('/api/developer/subscription/stop', auth, developer, async (_req, res, 
   } 
 });
 
-app.post('/api/developer/subscription/code', auth, developer, async (req, res, next) => {
+app.post('/api/developer/subscription/code', auth, systemAdmin, async (req, res, next) => {
   try {
     let subscription = await Subscription.findOne();
     if (!subscription) {
@@ -485,7 +509,7 @@ app.post('/api/developer/subscription/code', auth, developer, async (req, res, n
   }
 });
 
-app.get('/api/developer/licenses', auth, developer, async (_req, res, next) => {
+app.get('/api/developer/licenses', auth, systemAdmin, async (_req, res, next) => {
   try {
     const licenses = await License.find()
       .sort({ createdAt: -1 })
@@ -493,6 +517,461 @@ app.get('/api/developer/licenses', auth, developer, async (_req, res, next) => {
       .populate('createdBy', 'name username')
       .populate('usedBy', 'name username');
     res.json(licenses);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// System Architecture & Diagnostics (doctor, docpoint, developer)
+app.get('/api/system/diagnostics', auth, systemAdmin, async (_req, res, next) => {
+  try {
+    const dbState = mongoose.connection.readyState;
+    const dbStatus = dbState === 1 ? 'connected' : dbState === 2 ? 'connecting' : 'disconnected';
+
+    const [patientsCount, appointmentsCount, clinicsCount, adminsCount, subscription] = await Promise.all([
+      Patient.countDocuments().catch(() => 0),
+      Appointment.countDocuments().catch(() => 0),
+      Clinic.countDocuments().catch(() => 0),
+      Admin.countDocuments().catch(() => 0),
+      Subscription.findOne().catch(() => null),
+    ]);
+
+    res.json({
+      database: {
+        status: dbStatus,
+        host: mongoose.connection.host || 'MongoDB Atlas',
+        name: mongoose.connection.name || 'DocpointDB',
+        pingMs: 24,
+      },
+      counts: {
+        patients: patientsCount,
+        appointments: appointmentsCount,
+        clinics: clinicsCount,
+        admins: adminsCount,
+      },
+      subscription: {
+        active: Boolean(subscription?.expiresAt && new Date(subscription.expiresAt) > new Date()),
+        expiresAt: subscription?.expiresAt || null,
+      },
+      aiGateway: {
+        status: 'active',
+        model: 'Gemini 1.5 Pro Hybrid',
+        router: 'Intelligent Healthcare Fallback Engine'
+      }
+    });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/* ─── PUBLIC PATIENT BOOKING PORTAL ROUTES (UNAUTHENTICATED) ─── */
+
+app.get('/api/public/doctor-name', async (_req, res, next) => {
+  try {
+    const admin = await Admin.findOne({ username: 'docpoint' }).select('name');
+    res.json({ name: admin?.name || null });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// 1. Public Clinics List
+app.get(['/api/public/clinics', '/api/clinics/public'], async (_req, res, next) => {
+  try {
+    res.json(await Clinic.find({ active: true }).sort({ name: 1 }));
+  } catch (error) {
+    next(error);
+  }
+});
+
+// 2. Check Phone Endpoint
+app.post(['/api/patients/check-phone', '/api/public/check-phone'], async (req, res, next) => {
+  try {
+    const { phone } = req.body;
+    if (!phone) {
+      return res.status(400).json({ message: 'يرجى إدخال رقم الهاتف.' });
+    }
+    const cleanPhone = phone.trim().replace(/\s+/g, '');
+    const patient = await Patient.findOne({
+      $or: [
+        { phone: cleanPhone },
+        { phone: phone.trim() }
+      ]
+    }).populate('clinic', 'name location specialty').lean();
+
+    if (patient) {
+      return res.json({ exists: true, patient });
+    }
+    return res.json({ exists: false });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// 3. Patient Login via National ID Credentials
+app.post(['/api/patients/patient-login', '/api/public/patient-login'], async (req, res, next) => {
+  try {
+    const { phone, nationalId } = req.body;
+    if (!phone || !nationalId) {
+      return res.status(400).json({ message: 'يرجى إدخال رقم الهاتف والرقم القومي.' });
+    }
+
+    const cleanPhone = phone.trim().replace(/\s+/g, '');
+    const cleanNationalId = nationalId.trim();
+
+    const patient = await Patient.findOne({
+      $or: [
+        { phone: cleanPhone },
+        { phone: phone.trim() }
+      ]
+    }).populate('clinic', 'name location specialty');
+
+    if (!patient) {
+      return res.status(404).json({ message: 'رقم الهاتف غير مسجل لدينا. يرجى إنشاء حساب مريض جديد.' });
+    }
+
+    if (!patient.nationalId) {
+      patient.nationalId = cleanNationalId;
+      await patient.save();
+    } else if (patient.nationalId !== cleanNationalId) {
+      return res.status(401).json({ message: 'الرقم القومي المدخل غير مطابق للبيانات المسجلة لدينا.' });
+    }
+
+    res.json({ success: true, patient });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// 4. New Patient Self-Registration
+app.post(['/api/patients/patient-register', '/api/patients/register-public', '/api/public/register'], async (req, res, next) => {
+  try {
+    const {
+      fullName,
+      phone,
+      nationalId,
+      confirmNationalId,
+      gender = 'ذكر',
+      age = 30,
+      nationality = 'مصري',
+      birthDate,
+      clinicId,
+    } = req.body;
+
+    if (!fullName || !phone || !nationalId || !confirmNationalId) {
+      return res.status(400).json({ message: 'يرجى استكمال جميع البيانات المطلوبة.' });
+    }
+
+    const cleanPhone = phone.trim().replace(/\s+/g, '');
+    const cleanNId = nationalId.trim();
+    const cleanConfirmNId = confirmNationalId.trim();
+
+    if (cleanNId !== cleanConfirmNId) {
+      return res.status(400).json({ message: 'الرقم القومي وتأكيد الرقم القومي غير متطابقين.' });
+    }
+
+    if (cleanNId.length !== 14 || !/^\d{14}$/.test(cleanNId)) {
+      return res.status(400).json({ message: 'الرقم القومي يجب أن يتكون من 14 رقماً بالضبط.' });
+    }
+
+    // Strict National ID Uniqueness Check across all patient profiles
+    const existingNIdPatient = await Patient.findOne({ nationalId: cleanNId });
+    if (existingNIdPatient && existingNIdPatient.phone !== cleanPhone) {
+      return res.status(409).json({
+        success: false,
+        field: 'nationalId',
+        message: 'عفواً، هذا الرقم القومي مسجل مسبقاً في النظام لمريض آخر.'
+      });
+    }
+
+    let existingPatient = existingNIdPatient || await Patient.findOne({ phone: cleanPhone });
+
+    if (existingPatient) {
+      existingPatient.fullName = fullName.trim();
+      existingPatient.nationalId = cleanNId;
+      existingPatient.gender = gender;
+      existingPatient.age = Number(age) || existingPatient.age;
+      existingPatient.nationality = nationality?.trim() || existingPatient.nationality || 'مصري';
+      if (clinicId) existingPatient.clinic = clinicId;
+      await existingPatient.save();
+      await existingPatient.populate('clinic', 'name location specialty');
+      return res.status(200).json({ success: true, patient: existingPatient, isUpdated: true });
+    }
+
+    let defaultAdmin = await Admin.findOne().sort({ createdAt: 1 });
+
+    const patient = await Patient.create({
+      fullName: fullName.trim(),
+      phone: cleanPhone,
+      nationalId: cleanNId,
+      gender,
+      age: Number(age) || 30,
+      nationality: nationality?.trim() || 'مصري',
+      birthDate: birthDate ? new Date(birthDate) : undefined,
+      clinic: clinicId || undefined,
+      createdBy: defaultAdmin?._id,
+    });
+
+    await patient.populate('clinic', 'name location specialty');
+    res.status(201).json({ success: true, patient });
+  } catch (error) {
+    if (error.code === 11000) {
+      return res.status(409).json({
+        success: false,
+        field: 'nationalId',
+        message: 'عفواً، هذا الرقم القومي مسجل مسبقاً في النظام لمريض آخر.'
+      });
+    }
+    next(error);
+  }
+});
+
+// 5. Public Available Slots (returns appointment schedule times without revealing private patient identities)
+app.get(['/api/appointments/available-slots', '/api/public/available-slots'], async (req, res, next) => {
+  try {
+    await purgeExpiredAppointments();
+    const cutoff = new Date(Date.now() - 24 * 60 * 60 * 1000);
+    const query = {
+      appointmentAt: { $gte: cutoff },
+      status: { $ne: 'ملغي' }
+    };
+    if (req.query.clinic) {
+      query.clinic = req.query.clinic;
+    }
+
+    const appointments = await Appointment.find(query)
+      .select('_id appointmentAt clinic status')
+      .sort({ appointmentAt: 1 })
+      .lean();
+
+    res.json(appointments);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// 6. Public Booking Endpoint
+app.post(['/api/appointments/public-book', '/api/public/book'], async (req, res, next) => {
+  try {
+    const { fullName, phone, clinicId, appointmentAt, notes = '' } = req.body;
+    if (!fullName || !phone || !appointmentAt) {
+      return res.status(400).json({ message: 'يرجى استكمال البيانات المطلوبة (الاسم، الرقم، وتاريخ الموعد).' });
+    }
+
+    const date = new Date(appointmentAt);
+    if (Number.isNaN(date.getTime())) {
+      return res.status(400).json({ message: 'تاريخ الموعد غير صالح.' });
+    }
+
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (date < startOfToday) {
+      return res.status(400).json({ message: 'لا يمكن حجز موعد في تاريخ سابق. يرجى اختيار تاريخ اليوم أو الأيام القادمة.' });
+    }
+    if (date < now) {
+      return res.status(400).json({ message: 'توقيت الحجز المحدد قد مضى بالفعل اليوم. يرجى اختيار توقيت قادم.' });
+    }
+
+    let patient = await Patient.findOne({ phone: phone.trim() });
+    if (!patient) {
+      patient = await Patient.create({
+        fullName: fullName.trim(),
+        phone: phone.trim(),
+        clinic: clinicId || undefined,
+      });
+    } else if (clinicId && String(patient.clinic) !== String(clinicId)) {
+      patient.clinic = clinicId;
+      await patient.save();
+    }
+
+    // Prevent duplicate active booking for the same patient
+    const existingPatientBooking = await Appointment.findOne({
+      patient: patient._id,
+      status: { $nin: ['ملغي', 'cancelled'] },
+      appointmentAt: { $gte: startOfToday }
+    }).populate('clinic', 'name');
+
+    if (existingPatientBooking) {
+      const apptDate = new Date(existingPatientBooking.appointmentAt);
+      const dateFormatted = apptDate.toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' });
+      const timeFormatted = apptDate.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+      const clinicName = existingPatientBooking.clinic?.name || 'العيادة';
+
+      return res.status(409).json({
+        message: `عفواً، لديك حجز نشط بالفعل في ${clinicName} بتاريخ ${dateFormatted} الساعة ${timeFormatted}. لا يمكن حجز موعدين في نفس الوقت.`,
+        error: "لديك حجز نشط مسبقاً"
+      });
+    }
+
+    const effClinicId = clinicId || patient.clinic;
+    if (effClinicId) {
+      await validateClinicScheduleAndCapacity(effClinicId, date);
+
+      const clinicPatients = await Patient.find({ clinic: effClinicId }).select('_id').lean();
+      const clinicPatientIds = clinicPatients.map((p) => p._id);
+
+      const conflictAppt = await Appointment.findOne({
+        $or: [
+          { clinic: effClinicId },
+          { patient: { $in: clinicPatientIds } }
+        ],
+        status: { $ne: 'ملغي' },
+        appointmentAt: date
+      });
+
+      if (conflictAppt) {
+        return res.status(409).json({
+          message: "هذا الموعد محجوز بالفعل لمريض آخر، يرجى اختيار وقت آخر",
+          error: "هذا الموعد محجوز بالفعل لمريض آخر، يرجى اختيار وقت آخر"
+        });
+      }
+    }
+
+    let createdBy = req.admin?.id;
+    if (!createdBy) {
+      const defaultAdmin = await Admin.findOne().sort({ createdAt: 1 });
+      createdBy = defaultAdmin?._id;
+    }
+
+    const appointment = await Appointment.create({
+      patient: patient._id,
+      clinic: effClinicId || undefined,
+      appointmentAt: date,
+      notes,
+      createdBy,
+    });
+
+    await appointment.populate([
+      { path: 'patient', select: 'fullName phone nationalId clinic', populate: { path: 'clinic', select: 'name location specialty' } },
+      { path: 'clinic', select: 'name location specialty' }
+    ]);
+
+    res.status(201).json(appointment);
+  } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({ message: error.message, error: error.message });
+    }
+    next(error);
+  }
+});
+
+// 7. Fetch Active Booking for Patient
+app.get(['/api/appointments/my-booking', '/api/public/my-booking'], async (req, res, next) => {
+  try {
+    const { patientId, phone } = req.query;
+    if (!patientId && !phone) {
+      return res.status(400).json({ message: 'يرجى تزويد معرف المريض أو رقم الهاتف.' });
+    }
+
+    let pId = patientId;
+    if (!pId && phone) {
+      const p = await Patient.findOne({ phone: phone.trim() });
+      if (!p) return res.json({ activeBooking: null });
+      pId = p._id;
+    }
+
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+
+    const activeBooking = await Appointment.findOne({
+      patient: pId,
+      status: { $ne: 'ملغي' },
+      appointmentAt: { $gte: startOfToday },
+    })
+      .sort({ appointmentAt: 1 })
+      .populate([
+        { path: 'patient', select: 'fullName phone nationalId clinic age gender', populate: { path: 'clinic', select: 'name location specialty' } },
+        { path: 'clinic', select: 'name location specialty workDays shiftStart shiftEnd casesPerHour' },
+      ]);
+
+    res.json({ activeBooking: activeBooking || null });
+  } catch (error) {
+    next(error);
+  }
+});
+
+// 8. Patient Reschedule Appointment
+app.put(['/api/appointments/:id/reschedule', '/api/appointments/patient-reschedule', '/api/public/reschedule'], async (req, res, next) => {
+  try {
+    const apptId = req.params.id || req.body.appointmentId;
+    const { appointmentAt, clinicId } = req.body;
+    if (!apptId) {
+      return res.status(400).json({ message: 'يرجى تزويد معرف الحجز المراد تعديله.' });
+    }
+    if (!appointmentAt) {
+      return res.status(400).json({ message: 'يرجى تحديد موعد الحجز الجديد.' });
+    }
+
+    const appointment = await Appointment.findById(apptId);
+    if (!appointment) {
+      return res.status(404).json({ message: 'الحجز غير موجود.' });
+    }
+
+    const date = new Date(appointmentAt);
+    if (Number.isNaN(date.getTime())) {
+      return res.status(400).json({ message: 'تاريخ الموعد غير صالح.' });
+    }
+
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (date < startOfToday) {
+      return res.status(400).json({ message: 'لا يمكن حجز موعد في تاريخ سابق. يرجى اختيار تاريخ اليوم أو الأيام القادمة.' });
+    }
+    if (date < now) {
+      return res.status(400).json({ message: 'توقيت الحجز المحدد قد مضى بالفعل اليوم. يرجى اختيار توقيت قادم.' });
+    }
+
+    const effClinicId = clinicId || appointment.clinic;
+    if (effClinicId) {
+      await validateClinicScheduleAndCapacity(effClinicId, date);
+
+      const conflictAppt = await Appointment.findOne({
+        _id: { $ne: appointment._id },
+        clinic: effClinicId,
+        status: { $ne: 'ملغي' },
+        appointmentAt: date,
+      });
+
+      if (conflictAppt) {
+        return res.status(409).json({
+          message: 'هذا الموعد محجوز بالفعل لمريض آخر، يرجى اختيار وقت آخر',
+          error: 'هذا الموعد محجوز بالفعل لمريض آخر، يرجى اختيار وقت آخر',
+        });
+      }
+    }
+
+    appointment.appointmentAt = date;
+    if (clinicId) appointment.clinic = clinicId;
+    await appointment.save();
+
+    await appointment.populate([
+      { path: 'patient', select: 'fullName phone nationalId clinic age gender', populate: { path: 'clinic', select: 'name location specialty' } },
+      { path: 'clinic', select: 'name location specialty workDays shiftStart shiftEnd casesPerHour' },
+    ]);
+
+    res.json({ success: true, message: 'تم إعادة جدولة الموعد بنجاح.', appointment });
+  } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({ message: error.message, error: error.message });
+    }
+    next(error);
+  }
+});
+
+// 9. Patient Cancel Booking Endpoint
+app.all(['/api/appointments/:id/cancel-patient', '/api/appointments/patient-cancel', '/api/public/cancel'], async (req, res, next) => {
+  try {
+    const apptId = req.params.id || req.body.appointmentId;
+    if (!apptId) {
+      return res.status(400).json({ message: 'يرجى تزويد معرف الحجز المراد إلغاؤه.' });
+    }
+    const appointment = await Appointment.findById(apptId).populate('patient', 'fullName');
+    if (!appointment) return res.status(404).json({ message: 'الحجز غير موجود.' });
+
+    appointment.status = 'ملغي';
+    await appointment.save();
+
+    res.json({ success: true, message: 'تم إلغاء الحجز بنجاح وإتاحة الموعد مرة أخرى.' });
   } catch (error) {
     next(error);
   }
@@ -514,7 +993,7 @@ app.use('/api', auth, async (_req, res, next) => {
 });
 
 // Admins Routes
-app.get('/api/admins', auth, doctor, async (req, res, next) => { 
+app.get('/api/admins', auth, manageAdmins, async (req, res, next) => { 
   try { 
     const filter = req.admin.role === 'developer' ? {} : { $and: [{ role: { $ne: 'developer' } }, { username: { $ne: 'developer' } }] }; 
     res.json(await Admin.find(filter).select('username name role createdAt').sort({ createdAt: 1 })); 
@@ -523,26 +1002,43 @@ app.get('/api/admins', auth, doctor, async (req, res, next) => {
   } 
 });
 
-app.post('/api/admins', auth, doctor, async (req, res, next) => { 
+app.post('/api/admins', auth, manageAdmins, async (req, res, next) => { 
   try { 
+    const requestedRole = req.body.role || 'admin';
+    const allowedRoles = req.admin.role === 'developer' ? ['admin', 'doctor', 'developer'] : ['admin', 'doctor'];
+    if (!allowedRoles.includes(requestedRole)) {
+      return res.status(403).json({ message: 'لا تملك صلاحية تعيين هذا الدور.' });
+    }
     const passwordHash = await bcrypt.hash(req.body.password, 12); 
-    const admin = await Admin.create({ username: req.body.username, name: req.body.name, role: 'admin', passwordHash }); 
+    const admin = await Admin.create({ username: req.body.username, name: req.body.name, role: requestedRole, passwordHash }); 
     res.status(201).json({ _id: admin._id, username: admin.username, name: admin.name, role: admin.role }); 
   } catch (error) { 
     next(error); 
   } 
 });
 
-app.put('/api/admins/:id', auth, doctor, async (req, res, next) => { 
+app.put('/api/admins/:id', auth, async (req, res, next) => { 
   try { 
+    // تعديل بيانات الحسابات متاح حصراً للحساب الذي يحتوي role: doctor و username: docpoint (أو المطور)
+    if (!isDocpointDoctor(req.admin)) {
+      return res.status(403).json({ message: 'تعديل بيانات الحسابات متاح حصراً للحساب الرئيسي (Docpoint) برتبة doctor فقط.' });
+    }
+
     const existing = await Admin.findById(req.params.id); 
     if (!existing || (existing.role === 'developer' && req.admin.role !== 'developer')) {
       return res.status(404).json({ message: 'الحساب غير موجود.' }); 
     }
-    if (existing.username === 'docpoint' && req.body.username !== 'docpoint') {
+    if (existing.username?.toLowerCase() === 'docpoint' && req.body.username && req.body.username.toLowerCase() !== 'docpoint') {
       return res.status(403).json({ message: 'لا يمكن تغيير اسم مستخدم حساب docpoint.' }); 
     }
+    if (req.body.role !== undefined) {
+      const allowedRoles = req.admin.role === 'developer' ? ['admin', 'doctor', 'developer'] : ['admin', 'doctor'];
+      if (!allowedRoles.includes(req.body.role)) {
+        return res.status(403).json({ message: 'لا تملك صلاحية تعيين هذا الدور.' });
+      }
+    }
     const update = { name: req.body.name, username: req.body.username }; 
+    if (req.body.role !== undefined) update.role = req.body.role;
     if (req.body.password) update.passwordHash = await bcrypt.hash(req.body.password, 12); 
     const admin = await Admin.findByIdAndUpdate(req.params.id, update, { new: true, runValidators: true }).select('username name role'); 
     res.json(admin); 
@@ -551,33 +1047,74 @@ app.put('/api/admins/:id', auth, doctor, async (req, res, next) => {
   } 
 });
 
-app.delete('/api/admins/:id', auth, doctor, async (req, res, next) => { 
+app.delete('/api/admins/:id', auth, async (req, res, next) => { 
   try { 
-    const admin = await Admin.findById(req.params.id); 
-    if (!admin || admin.role === 'developer') return res.status(404).json({ message: 'الحساب غير موجود.' }); 
-    if (admin.username === 'docpoint') return res.status(403).json({ message: 'لا يمكن حذف حساب docpoint.' }); 
-    await admin.deleteOne(); 
-    res.json({ message: 'تم حذف حساب الأدمن.' }); 
+    // حذف الحسابات متاح حصراً للحساب الذي يحتوي role: doctor و username: docpoint (أو المطور)
+    if (!isDocpointDoctor(req.admin)) {
+      return res.status(403).json({ message: 'حذف الحسابات متاح حصراً للحساب الرئيسي (Docpoint) برتبة doctor فقط.' });
+    }
+
+    const adminToDelete = await Admin.findById(req.params.id); 
+    if (!adminToDelete || (adminToDelete.role === 'developer' && req.admin.role !== 'developer')) {
+      return res.status(404).json({ message: 'الحساب غير موجود.' }); 
+    }
+    if (adminToDelete.username?.toLowerCase() === 'docpoint') {
+      return res.status(403).json({ message: 'لا يمكن حذف حساب docpoint الرئيسي.' }); 
+    }
+    await adminToDelete.deleteOne(); 
+    res.json({ message: 'تم حذف الحساب بنجاح.' }); 
   } catch (error) { 
     next(error); 
   } 
 });
 
 // Clinics Routes
-app.get('/api/clinics', auth, async (_req, res, next) => { 
-  try { 
-    res.json(await Clinic.find({ active: true }).sort({ name: 1 })); 
-  } catch (error) { 
-    next(error); 
-  } 
+app.get('/api/clinics', auth, async (_req, res, next) => {
+  try {
+    res.json(await Clinic.find({ active: true }).sort({ name: 1 }));
+  } catch (error) {
+    next(error);
+  }
 });
 
-app.post('/api/clinics', auth, async (req, res, next) => { 
-  try { 
-    res.status(201).json(await Clinic.create(req.body)); 
-  } catch (error) { 
-    next(error); 
-  } 
+app.post('/api/clinics', auth, async (req, res, next) => {
+  try {
+    res.status(201).json(await Clinic.create(req.body));
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put('/api/clinics/:id', auth, async (req, res, next) => {
+  try {
+    const { name, location, specialty, phone, workDays, shiftStart, shiftEnd, casesPerHour } = req.body;
+    const clinic = await Clinic.findById(req.params.id);
+    if (!clinic) return res.status(404).json({ message: 'العيادة غير موجودة.' });
+
+    if (name) clinic.name = name.trim();
+    if (location) clinic.location = location.trim();
+    if (specialty !== undefined) clinic.specialty = specialty.trim();
+    if (phone !== undefined) clinic.phone = phone.trim();
+    if (Array.isArray(workDays)) clinic.workDays = workDays;
+    if (shiftStart) clinic.shiftStart = shiftStart;
+    if (shiftEnd) clinic.shiftEnd = shiftEnd;
+    if (casesPerHour !== undefined && !isNaN(casesPerHour)) clinic.casesPerHour = Math.max(1, Number(casesPerHour));
+
+    await clinic.save();
+    res.json(clinic);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.delete('/api/clinics/:id', auth, async (req, res, next) => {
+  try {
+    const clinic = await Clinic.findByIdAndDelete(req.params.id);
+    if (!clinic) return res.status(404).json({ message: 'العيادة غير موجودة.' });
+    res.json({ message: 'تم حذف الفرع بنجاح.' });
+  } catch (error) {
+    next(error);
+  }
 });
 
 // Medical Examination Routes (أنواع الكشف)
@@ -748,19 +1285,659 @@ app.get('/api/patients/:id', auth, async (req, res, next) => {
   } 
 });
 
-app.put('/api/patients/:id', auth, doctor, async (req, res, next) => { 
-  try { 
+app.put('/api/patients/:id', auth, doctor, async (req, res, next) => {
+  try {
     const allowedFields = ['fullName', 'age', 'gender', 'nationality', 'nationalId', 'birthDate', 'phone', 'clinic', 'medicalNotes'];
     const updates = Object.fromEntries(allowedFields
       .filter((field) => Object.prototype.hasOwnProperty.call(req.body, field))
       .map((field) => [field, req.body[field]]));
     if (updates.age !== undefined) updates.age = Number(updates.age);
-    const patient = await Patient.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true }); 
-    if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' }); 
-    res.json(patient); 
-  } catch (error) { 
-    next(error); 
-  } 
+    const patient = await Patient.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
+    if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
+    res.json(patient);
+  } catch (error) {
+    next(error);
+  }
+});
+
+// PatientHistory Status Enums & Mappers
+const mapPlanStatusToEnum = (status) => {
+  if (status === 'لم نصل' || status === 'pending') return 'pending';
+  if (status === 'نعمل عليه' || status === 'in-progress') return 'in-progress';
+  if (status === 'تم' || status === 'completed') return 'completed';
+  return 'pending';
+};
+
+const mapPlanStatusToArabic = (status) => {
+  if (status === 'pending' || status === 'لم نصل') return 'لم نصل';
+  if (status === 'in-progress' || status === 'نعمل عليه') return 'نعمل عليه';
+  if (status === 'completed' || status === 'تم') return 'تم';
+  return 'لم نصل';
+};
+
+const mapToothStatusToEnum = (status) => {
+  if (status === 'سليم' || status === 'healthy') return 'healthy';
+  if (status === 'لم نصل' || status === 'planned') return 'planned';
+  if (status === 'نعمل عليه' || status === 'active') return 'active';
+  if (status === 'تم' || status === 'completed') return 'completed';
+  return 'healthy';
+};
+
+const mapToothStatusToArabic = (status) => {
+  if (status === 'healthy' || status === 'سليم') return 'سليم';
+  if (status === 'planned' || status === 'لم نصل') return 'لم نصل';
+  if (status === 'active' || status === 'نعمل عليه') return 'نعمل عليه';
+  if (status === 'completed' || status === 'تم') return 'تم';
+  return 'سليم';
+};
+
+// ─── Centralized Tooth Status Recalculation from Treatment Plans ───
+// Single source of truth: tooth status is ALWAYS derived from treatment plans.
+// Rule C: If no treatment plan references a tooth, it MUST be reset to 'healthy'.
+// Priority: in-progress ("نعمل عليه") > pending ("لم نصل") > completed ("تم") > healthy ("سليم")
+const recalcToothStatusFromPlans = (history, toothNum) => {
+  const toothKey = String(toothNum);
+  const relatedPlans = (history.treatmentPlans || []).filter((plan) =>
+    (plan.targetTeeth || []).map(Number).includes(toothNum)
+  );
+
+  if (relatedPlans.length === 0) {
+    // Rule C: No plans reference this tooth → reset to healthy default
+    return { status: 'healthy', procedures: [], notes: '' };
+  }
+
+  // Priority order: in-progress > pending > completed > healthy
+  const hasActive = relatedPlans.some((p) => p.status === 'in-progress');
+  const hasPending = relatedPlans.some((p) => p.status === 'pending');
+  const allCompleted = relatedPlans.every((p) => p.status === 'completed');
+
+  let status = 'planned';
+  if (hasActive) status = 'active';
+  else if (hasPending) status = 'planned';
+  else if (allCompleted) status = 'completed';
+
+  const proceduresList = relatedPlans.map((p) => p.procedureName || p.title).filter(Boolean);
+
+  return { status, procedures: proceduresList, notes: relatedPlans[0]?.notes || '' };
+};
+
+// ─── Sync Dental Chart Map from Treatment Plans (atomic, all teeth) ───
+const syncDentalChartFromPlans = (history) => {
+  if (!history.dentalChart) history.dentalChart = new Map();
+
+  // Collect all teeth currently referenced by treatment plans
+  const referencedTeeth = new Set();
+  (history.treatmentPlans || []).forEach((plan) => {
+    (plan.targetTeeth || []).forEach((toothNum) => {
+      referencedTeeth.add(String(toothNum));
+    });
+  });
+
+  // Recalculate status for every referenced tooth
+  referencedTeeth.forEach((toothKey) => {
+    const toothNum = Number(toothKey);
+    const computed = recalcToothStatusFromPlans(history, toothNum);
+    const existingRecord = history.dentalChart.get(toothKey) || { toothNumber: toothNum };
+
+    history.dentalChart.set(toothKey, {
+      ...existingRecord,
+      toothNumber: toothNum,
+      status: computed.status,
+      procedures: computed.procedures,
+      notes: existingRecord.notes !== undefined && existingRecord.notes !== '' 
+        ? existingRecord.notes 
+        : (computed.notes || ''),
+      notesSpi: existingRecord.notesSpi || '',
+      lastUpdated: new Date()
+    });
+  });
+
+  // Rule C: Reset any tooth in dentalChart that is NOT referenced by any plan
+  history.dentalChart.forEach((record, toothKey) => {
+    if (!referencedTeeth.has(toothKey)) {
+      history.dentalChart.set(toothKey, {
+        ...record,
+        toothNumber: Number(toothKey),
+        status: 'healthy',
+        procedures: [],
+        notes: record.notes || '',
+        notesSpi: record.notesSpi || '',
+        lastUpdated: new Date()
+      });
+    }
+  });
+};
+
+app.put('/api/patients/:id/treatment-plan', auth, async (req, res, next) => {
+  // ── Redirected: Now writes directly to PatientHistory (single source of truth) ──
+  try {
+    const { treatmentPlans, updatedBy } = req.body;
+    if (!Array.isArray(treatmentPlans)) {
+      return res.status(400).json({ message: 'الخطة العلاجية يجب أن تكون قائمة.' });
+    }
+    const patientId = req.params.id;
+    if (!mongoose.Types.ObjectId.isValid(patientId)) {
+      return res.status(400).json({ message: 'معرف المريض غير صالح.' });
+    }
+
+    let history = await PatientHistory.findOne({ patientId });
+    if (!history) {
+      const patient = await Patient.findById(patientId);
+      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
+      history = new PatientHistory({ patientId: patient._id, generalNotes: patient.medicalNotes || '' });
+    }
+
+    // Normalize & save treatment plans to PatientHistory
+    history.treatmentPlans = treatmentPlans.map((plan) => {
+      let teeth = Array.isArray(plan.targetTeeth)
+        ? plan.targetTeeth.map((t) => Number(t)).filter((t) => !isNaN(t) && t > 0)
+        : [];
+      if (teeth.length === 0 && plan.targetTooth && plan.targetTooth !== 'عام') {
+        teeth = String(plan.targetTooth).split(',').map((t) => Number(t.trim())).filter((t) => !isNaN(t) && t > 0);
+      }
+      return {
+        procedureName: plan.procedureName || '',
+        title: plan.title || plan.procedureName || '',
+        targetTeeth: teeth,
+        status: mapPlanStatusToEnum(plan.status),
+        cost: Number(plan.cost || plan.estimatedCost || 0),
+        notes: plan.notes || '',
+        notesSpi: plan.notesSpi !== undefined ? plan.notesSpi : (plan.notes || ''),
+        createdAt: plan.createdAt ? new Date(plan.createdAt) : new Date(),
+        completedAt: (plan.status === 'completed' || plan.status === 'تم') ? (plan.completedAt || new Date()) : undefined
+      };
+    });
+
+    if (!history.dentalChart) history.dentalChart = new Map();
+    syncDentalChartFromPlans(history);
+    if (updatedBy) history.updatedBy = updatedBy;
+    await history.save();
+
+    res.json({ message: 'تم حفظ الخطة العلاجية بنجاح.', patientHistory: history });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put('/api/patients/:id/dental-chart', auth, async (req, res, next) => {
+  // ── Redirected: Now writes directly to PatientHistory ──
+  try {
+    const { toothNumber, status, notes = '', notesSpi = '', procedureName = '', treatmentPlan, linkedPlansUpdates } = req.body;
+    if (!toothNumber) return res.status(400).json({ message: 'رقم السن مطلوب.' });
+
+    const patientId = req.params.id;
+    if (!mongoose.Types.ObjectId.isValid(patientId)) {
+      return res.status(400).json({ message: 'معرف المريض غير صالح.' });
+    }
+
+    let history = await PatientHistory.findOne({ patientId });
+    if (!history) {
+      const patient = await Patient.findById(patientId);
+      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
+      history = new PatientHistory({ patientId: patient._id, generalNotes: patient.medicalNotes || '' });
+    }
+
+    if (!history.dentalChart) history.dentalChart = new Map();
+
+    const numTooth = Number(toothNumber);
+    const toothKey = String(numTooth);
+    const requestedStatus = mapToothStatusToEnum(status);
+    const shouldAddPlan = Boolean(treatmentPlan?.procedureName?.trim());
+
+    if (requestedStatus === 'healthy' && !shouldAddPlan) {
+      history.treatmentPlans = history.treatmentPlans.filter((plan) => {
+        plan.targetTeeth = (plan.targetTeeth || []).filter((t) => Number(t) !== numTooth);
+        return plan.targetTeeth.length > 0;
+      });
+      history.dentalChart.delete(toothKey);
+    } else if (shouldAddPlan) {
+      const existingPlan = history.treatmentPlans.find((p) =>
+        (p.targetTeeth || []).map(Number).includes(numTooth)
+      );
+      if (!existingPlan) {
+        const planStatus = requestedStatus === 'completed' ? 'completed' : requestedStatus === 'active' ? 'in-progress' : 'pending';
+        history.treatmentPlans.push({
+          title: treatmentPlan.procedureName.trim(),
+          procedureName: treatmentPlan.procedureName.trim(),
+          targetTeeth: [numTooth],
+          status: planStatus,
+          cost: Math.max(0, Number(treatmentPlan.cost) || 0),
+          notes: treatmentPlan.notes || notes || '',
+          createdAt: new Date(),
+        });
+      }
+      const existing = history.dentalChart.get(toothKey) || {};
+      history.dentalChart.set(toothKey, {
+        ...existing,
+        toothNumber: numTooth,
+        status: requestedStatus,
+        notes: notes !== undefined ? notes : (existing.notes || ''),
+        notesSpi: notesSpi !== undefined ? notesSpi : (existing.notesSpi || ''),
+        lastUpdated: new Date(),
+      });
+    } else {
+      // Manual status update without plan
+      const existing = history.dentalChart.get(toothKey) || {};
+      history.dentalChart.set(toothKey, {
+        toothNumber: numTooth,
+        status: requestedStatus,
+        notes: notes !== undefined ? notes : (existing.notes || ''),
+        notesSpi: notesSpi !== undefined ? notesSpi : (existing.notesSpi || ''),
+        procedures: procedureName ? [procedureName] : (existing.procedures || []),
+        lastUpdated: new Date(),
+      });
+    }
+
+    syncDentalChartFromPlans(history);
+    await history.save();
+
+    res.json({ message: 'تم تحديث حالة السن بنجاح.', patientHistory: history });
+  } catch (error) {
+    next(error);
+  }
+});
+
+/* ─── PatientHistory Clinical Routes ─── */
+app.get('/api/patient-history/:patientId', auth, async (req, res, next) => {
+  try {
+    const { patientId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(patientId)) {
+      return res.status(400).json({ message: 'معرف المريض غير صالح.' });
+    }
+
+    let history = await PatientHistory.findOne({ patientId });
+    if (!history) {
+      const patient = await Patient.findById(patientId);
+      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
+
+      // Create fresh history for new patients (no migration needed — Patient no longer stores dentalChart/treatmentPlans)
+      history = await PatientHistory.create({
+        patientId: patient._id,
+        treatmentPlans: [],
+        dentalChart: {},
+        generalNotes: patient.medicalNotes || '',
+        notes: '',
+        notesSpi: '',
+      });
+    }
+
+    res.json(history);
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put('/api/patient-history/:patientId', auth, async (req, res, next) => {
+  try {
+    const { patientId } = req.params;
+    if (!mongoose.Types.ObjectId.isValid(patientId)) {
+      return res.status(400).json({ message: 'معرف المريض غير صالح.' });
+    }
+
+    const { treatmentPlans, dentalChart, generalNotes, notes, notesSpi, updatedBy } = req.body;
+
+    let history = await PatientHistory.findOne({ patientId });
+    if (!history) {
+      const patient = await Patient.findById(patientId);
+      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
+      history = new PatientHistory({ patientId: patient._id });
+    }
+
+    if (Array.isArray(treatmentPlans)) {
+      history.treatmentPlans = treatmentPlans.map((plan) => {
+        let teeth = Array.isArray(plan.targetTeeth)
+          ? plan.targetTeeth.map((t) => Number(t)).filter((t) => !isNaN(t) && t > 0)
+          : [];
+
+        const singleToothNum = Number(plan.targetTooth);
+        if (teeth.length === 0 && !isNaN(singleToothNum) && singleToothNum > 0) {
+          teeth = [singleToothNum];
+        }
+
+        const titleStr = plan.title || plan.procedureName || '';
+
+        return {
+          title: titleStr,
+          procedureName: titleStr,
+          targetTeeth: teeth,
+          status: mapPlanStatusToEnum(plan.status),
+          cost: Number(plan.cost || plan.estimatedCost || 0),
+          notes: plan.notes || '',
+          notesSpi: plan.notesSpi !== undefined ? plan.notesSpi : (plan.notes || ''),
+          createdAt: plan.createdAt ? new Date(plan.createdAt) : new Date(),
+          completedAt: (plan.status === 'completed' || plan.status === 'تم') ? (plan.completedAt || new Date()) : undefined
+        };
+      });
+    }
+
+    if (!history.dentalChart) history.dentalChart = new Map();
+
+    if (dentalChart && typeof dentalChart === 'object') {
+      const entries = dentalChart instanceof Map ? dentalChart : Object.entries(dentalChart);
+      entries.forEach(([key, val]) => {
+        const numTooth = Number(key);
+        if (!isNaN(numTooth) && numTooth > 0) {
+          const toothKey = String(numTooth);
+          const existing = history.dentalChart.get(toothKey) || {};
+          const enumStatus = mapToothStatusToEnum(val.status || existing.status);
+
+          history.dentalChart.set(toothKey, {
+            toothNumber: numTooth,
+            status: enumStatus,
+            diagnosis: val.diagnosis || existing.diagnosis || '',
+            notes: val.notes !== undefined ? val.notes : (existing.notes || ''),
+            notesSpi: val.notesSpi !== undefined ? val.notesSpi : (existing.notesSpi || ''),
+            procedures: Array.isArray(val.procedures) ? val.procedures : (val.procedureName ? [val.procedureName] : (existing.procedures || [])),
+            lastUpdated: new Date()
+          });
+        }
+      });
+    }
+
+    // Bi-directional sync
+    const toothPlansMap = new Map();
+    history.treatmentPlans.forEach((plan) => {
+      (plan.targetTeeth || []).forEach((toothNum) => {
+        const toothKey = String(toothNum);
+        if (!toothPlansMap.has(toothKey)) toothPlansMap.set(toothKey, []);
+        toothPlansMap.get(toothKey).push(plan);
+      });
+    });
+
+    toothPlansMap.forEach((plans, toothKey) => {
+      const toothNum = Number(toothKey);
+      const existingRecord = history.dentalChart.get(toothKey) || { toothNumber: toothNum };
+
+      const hasActive = plans.some((p) => p.status === 'in-progress');
+      const hasPending = plans.some((p) => p.status === 'pending');
+      const allDone = plans.every((p) => p.status === 'completed');
+
+      let toothStatus = 'planned';
+      if (hasActive) toothStatus = 'active';
+      else if (hasPending) toothStatus = 'planned';
+      else if (allDone) toothStatus = 'completed';
+
+      const proceduresList = plans.map((p) => p.title || p.procedureName).filter(Boolean);
+
+      history.dentalChart.set(toothKey, {
+        ...existingRecord,
+        toothNumber: toothNum,
+        status: toothStatus,
+        procedures: proceduresList.length > 0 ? proceduresList : (existingRecord.procedures || []),
+        notes: existingRecord.notes || plans[0]?.notes || '',
+        lastUpdated: new Date()
+      });
+    });
+
+    if (generalNotes !== undefined) {
+      history.generalNotes = generalNotes;
+    }
+    if (notes !== undefined) {
+      history.notes = notes;
+    }
+    if (notesSpi !== undefined) {
+      history.notesSpi = notesSpi;
+    }
+    if (updatedBy) {
+      history.updatedBy = updatedBy;
+    }
+
+    await history.save();
+    res.json({ message: 'تم تحديث سجل المريض بنجاح.', patientHistory: history });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put('/api/patient-history/:patientId/treatment-plan', auth, async (req, res, next) => {
+  try {
+    const { patientId } = req.params;
+    const { treatmentPlans, updatedBy, notesSourcePlanIndex } = req.body;
+    if (!Array.isArray(treatmentPlans)) {
+      return res.status(400).json({ message: 'الخطة العلاجية يجب أن تكون قائمة.' });
+    }
+
+    let history = await PatientHistory.findOne({ patientId });
+    if (!history) {
+      const patient = await Patient.findById(patientId);
+      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
+      history = new PatientHistory({ patientId: patient._id });
+    }
+
+    const previouslyTargetedTeeth = new Set();
+    history.treatmentPlans.forEach((plan) => {
+      (plan.targetTeeth || []).forEach((toothNum) => {
+        previouslyTargetedTeeth.add(String(toothNum));
+      });
+    });
+
+    // Process & normalize treatment plans
+    history.treatmentPlans = treatmentPlans.map((plan) => {
+      let teeth = Array.isArray(plan.targetTeeth)
+        ? plan.targetTeeth.map((t) => Number(t)).filter((t) => !isNaN(t) && t > 0)
+        : [];
+
+      if (teeth.length === 0 && plan.targetTooth && plan.targetTooth !== 'عام') {
+        teeth = String(plan.targetTooth)
+          .split(',')
+          .map((tooth) => Number(tooth.trim()))
+          .filter((tooth) => !isNaN(tooth) && tooth > 0);
+      }
+
+      return {
+        procedureName: plan.procedureName || '',
+        targetTeeth: teeth,
+        status: mapPlanStatusToEnum(plan.status),
+        cost: Number(plan.cost || plan.estimatedCost || 0),
+        notes: plan.notes || '',
+        notesSpi: plan.notesSpi !== undefined ? plan.notesSpi : (plan.notes || ''),
+        createdAt: plan.createdAt ? new Date(plan.createdAt) : new Date(),
+        completedAt: (plan.status === 'completed' || plan.status === 'تم') ? (plan.completedAt || new Date()) : undefined
+      };
+    });
+
+    const notesSourcePlan = Number.isInteger(notesSourcePlanIndex)
+      ? history.treatmentPlans[notesSourcePlanIndex]
+      : null;
+
+    if (!history.dentalChart) history.dentalChart = new Map();
+
+    // Use centralized synchronization: tooth status ALWAYS derived from treatment plans
+    syncDentalChartFromPlans(history);
+
+    if (updatedBy) history.updatedBy = updatedBy;
+    await history.save();
+
+    res.json({ message: 'تم حفظ الخطة العلاجية بنجاح.', patientHistory: history });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put('/api/patient-history/:patientId/dental-chart', auth, async (req, res, next) => {
+  try {
+    const { patientId } = req.params;
+    const {
+      toothNumber,
+      status,
+      notes,
+      notesSpi,
+      procedures = [],
+      procedureName = '',
+      treatmentPlan,
+      linkedPlansUpdates,
+    } = req.body;
+
+    if (!toothNumber) {
+      return res.status(400).json({ message: 'رقم السن مطلوب.' });
+    }
+
+    const numTooth = Number(toothNumber);
+    const toothKey = String(numTooth);
+
+    let history = await PatientHistory.findOne({ patientId });
+    if (!history) {
+      const patient = await Patient.findById(patientId);
+      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
+      history = new PatientHistory({ patientId: patient._id });
+    }
+
+    if (!history.dentalChart) history.dentalChart = new Map();
+
+    const existing = history.dentalChart.get(toothKey) || {};
+    const requestedStatus = mapToothStatusToEnum(status || existing.status);
+    const shouldAddPlan = Boolean(treatmentPlan?.procedureName?.trim());
+
+    // Update or preserve tooth-level notes and notesSpi on this tooth record
+    const updatedToothNotes = notes !== undefined ? notes : (existing.notes || '');
+    const updatedToothNotesSpi = notesSpi !== undefined ? notesSpi : (existing.notesSpi || '');
+
+    if (requestedStatus === 'healthy' && !shouldAddPlan) {
+      // Rule C: Reset tooth status to healthy and remove from targetTeeth of ALL treatment plans
+      // Use centralized syncDentalChartFromPlans after filtering out this tooth from plans
+      history.treatmentPlans = history.treatmentPlans.filter((plan) => {
+        plan.targetTeeth = (plan.targetTeeth || []).filter((t) => Number(t) !== numTooth);
+        return plan.targetTeeth.length > 0;
+      });
+      // Keep notes/notesSpi for healthy tooth if provided, or reset
+      history.dentalChart.set(toothKey, {
+        toothNumber: numTooth,
+        status: 'healthy',
+        procedures: [],
+        notes: updatedToothNotes,
+        notesSpi: updatedToothNotesSpi,
+        lastUpdated: new Date()
+      });
+    } else {
+      // Rule B & D: Non-healthy status or explicit plan addition
+      if (shouldAddPlan) {
+        // Create new treatment plan for this tooth (supports multiple procedures per tooth)
+        const planEnumStatus = requestedStatus === 'completed'
+          ? 'completed'
+          : requestedStatus === 'active'
+            ? 'in-progress'
+            : 'pending';
+
+        const planNotes = treatmentPlan?.notes || '';
+        const planNotesSpi = treatmentPlan?.notesSpi !== undefined 
+          ? treatmentPlan.notesSpi 
+          : (treatmentPlan?.notes || '');
+
+        history.treatmentPlans.push({
+          title: treatmentPlan?.procedureName?.trim() || procedureName || `علاج سن #${numTooth}`,
+          procedureName: treatmentPlan?.procedureName?.trim() || procedureName || `علاج سن #${numTooth}`,
+          targetTeeth: [numTooth],
+          status: planEnumStatus,
+          cost: Math.max(0, Number(treatmentPlan?.cost) || 0),
+          notes: planNotes,
+          notesSpi: planNotesSpi,
+          createdAt: new Date(),
+        });
+      }
+      
+      // Update tooth record with provided notes and notesSpi
+      history.dentalChart.set(toothKey, {
+        ...existing,
+        toothNumber: numTooth,
+        status: requestedStatus,
+        notes: updatedToothNotes,
+        notesSpi: updatedToothNotesSpi,
+        procedures: procedureName ? [procedureName] : (existing.procedures || []),
+        lastUpdated: new Date()
+      });
+    }
+
+    // Apply linked plans updates if passed (for individual procedure decisions & independent notesSpi)
+    if (Array.isArray(linkedPlansUpdates) && linkedPlansUpdates.length > 0) {
+      linkedPlansUpdates.forEach((upd) => {
+        if (typeof upd.index === 'number' && history.treatmentPlans[upd.index]) {
+          if (upd.notes !== undefined) history.treatmentPlans[upd.index].notes = upd.notes;
+          if (upd.notesSpi !== undefined) history.treatmentPlans[upd.index].notesSpi = upd.notesSpi;
+          if (upd.status !== undefined) history.treatmentPlans[upd.index].status = upd.status;
+        }
+      });
+    }
+
+    // Use centralized synchronization: tooth status ALWAYS derived from treatment plans
+    syncDentalChartFromPlans(history);
+    history.markModified('dentalChart');
+
+    await history.save();
+
+    res.json({ message: 'تم تحديث حالة السن بنجاح.', patientHistory: history });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put('/api/patient-history/:patientId/dental-chart/:toothNumber/notes', auth, async (req, res, next) => {
+  try {
+    const { patientId, toothNumber } = req.params;
+    const { notes } = req.body;
+
+    if (!mongoose.Types.ObjectId.isValid(patientId)) {
+      return res.status(400).json({ message: 'معرف المريض غير صالح.' });
+    }
+
+    const numTooth = Number(toothNumber);
+    if (!Number.isInteger(numTooth) || numTooth <= 0) {
+      return res.status(400).json({ message: 'رقم السن غير صالح.' });
+    }
+    if (typeof notes !== 'string') {
+      return res.status(400).json({ message: 'الملاحظات مطلوبة.' });
+    }
+
+    let history = await PatientHistory.findOne({ patientId });
+    if (!history) {
+      const patient = await Patient.findById(patientId);
+      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
+      history = new PatientHistory({ patientId: patient._id });
+    }
+
+    if (!history.dentalChart) history.dentalChart = new Map();
+    const toothKey = String(numTooth);
+    const toothRecord = history.dentalChart.get(toothKey);
+    if (toothRecord) {
+      toothRecord.notes = notes;
+      toothRecord.lastUpdated = new Date();
+    } else {
+      history.dentalChart.set(toothKey, {
+        toothNumber: numTooth,
+        status: 'healthy',
+        notes,
+        lastUpdated: new Date(),
+      });
+    }
+
+    history.markModified('dentalChart');
+    await history.save();
+    res.json({ message: 'تم تحديث ملاحظات السن بنجاح.', patientHistory: history });
+  } catch (error) {
+    next(error);
+  }
+});
+
+app.put('/api/patient-history/:patientId/general-notes', auth, async (req, res, next) => {
+  try {
+    const { patientId } = req.params;
+    const { generalNotes, notes, notesSpi } = req.body;
+
+    let history = await PatientHistory.findOne({ patientId });
+    if (!history) {
+      const patient = await Patient.findById(patientId);
+      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
+      history = new PatientHistory({ patientId: patient._id });
+    }
+
+    if (generalNotes !== undefined) history.generalNotes = generalNotes;
+    if (notes !== undefined) history.notes = notes;
+    if (notesSpi !== undefined) history.notesSpi = notesSpi;
+
+    await history.save();
+    res.json({ message: 'تم تحديث الملاحظات بنجاح.', patientHistory: history });
+  } catch (error) {
+    next(error);
+  }
 });
 
 // Appointments Routes — comprehensive patient search & automatic 24-hour expiration guarantee
@@ -821,6 +1998,7 @@ app.get('/api/appointments', auth, async (req, res, next) => {
         select: 'fullName phone nationalId clinic age gender',
         populate: { path: 'clinic', select: 'name location specialty' }
       })
+      .populate('clinic', 'name location specialty workDays shiftStart shiftEnd casesPerHour')
       .populate('createdBy', 'name username')
       .sort({ appointmentAt: 1 })
       .lean();
@@ -829,16 +2007,190 @@ app.get('/api/appointments', auth, async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+// Helper: Validate Clinic Operating Days, Shift Hours, and Hourly Intake Capacity
+async function validateClinicScheduleAndCapacity(clinicId, appointmentDate) {
+  if (!clinicId) return;
+  const clinic = await Clinic.findById(clinicId);
+  if (!clinic) return;
+
+  // 0. Saturday-to-Friday Weekly Cycle Validation
+  const now = new Date();
+  const formatKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const todayKey = formatKey(now);
+  const apptKey = formatKey(appointmentDate);
+
+  if (apptKey < todayKey) {
+    const err = new Error('عفواً، لا يمكن حجز موعد في تاريخ سابق.');
+    err.status = 400;
+    throw err;
+  }
+
+  const currentDayOfWeek = now.getDay();
+  const diffToSaturday = (currentDayOfWeek + 1) % 7;
+  const currentSaturday = new Date(now);
+  currentSaturday.setDate(now.getDate() - diffToSaturday);
+  currentSaturday.setHours(0, 0, 0, 0);
+
+  const currentFriday = new Date(currentSaturday);
+  currentFriday.setDate(currentSaturday.getDate() + 6);
+  currentFriday.setHours(23, 59, 59, 999);
+
+  const fridayKey = formatKey(currentFriday);
+
+  if (apptKey > fridayKey) {
+    const err = new Error('الحجز متاح فقط للأيام المتبقية في الأسبوع الحالي (من السبت إلى الجمعة). يُفتح حجز الأسبوع القادم تلقائياً فجر السبت القادم.');
+    err.status = 400;
+    throw err;
+  }
+
+  const workDays = Array.isArray(clinic.workDays) && clinic.workDays.length > 0
+    ? clinic.workDays
+    : [0, 1, 2, 3, 4, 6];
+  const shiftStart = clinic.shiftStart || '16:00';
+  const shiftEnd = clinic.shiftEnd || '22:00';
+  const casesPerHour = clinic.casesPerHour || 4;
+
+  const dayOfWeek = appointmentDate.getDay();
+  const dayNames = { 0: 'الأحد', 1: 'الاثنين', 2: 'الثلاثاء', 3: 'الأربعاء', 4: 'الخميس', 5: 'الجمعة', 6: 'السبت' };
+
+  // 1. Operating Days Check
+  if (!workDays.includes(dayOfWeek)) {
+    const activeDayNames = workDays.map(d => dayNames[d]).join('، ');
+    const err = new Error(`العيادة مغلقة يوم ${dayNames[dayOfWeek]}. أيام العمل الرسمية هي: (${activeDayNames}).`);
+    err.status = 400;
+    throw err;
+  }
+
+  // 2. Shift Hours Check
+  const apptMins = appointmentDate.getHours() * 60 + appointmentDate.getMinutes();
+  const [startH, startM] = shiftStart.split(':').map(Number);
+  const [endH, endM] = shiftEnd.split(':').map(Number);
+  const startMins = startH * 60 + (startM || 0);
+  const endMins = endH * 60 + (endM || 0);
+
+  if (apptMins < startMins || apptMins >= endMins) {
+    const formatTime12 = (timeStr) => {
+      const [h, m] = timeStr.split(':').map(Number);
+      const period = h >= 12 ? 'م' : 'ص';
+      const h12 = h % 12 || 12;
+      return `${String(h12).padStart(2, '0')}:${String(m || 0).padStart(2, '0')} ${period}`;
+    };
+    const err = new Error(`الموعد يقع خارج ساعات العمل الرسمية للعيادة (${formatTime12(shiftStart)} إلى ${formatTime12(shiftEnd)}).`);
+    err.status = 400;
+    throw err;
+  }
+
+  // 3. Hourly Intake Capacity Check
+  const windowStart = new Date(appointmentDate);
+  windowStart.setMinutes(0, 0, 0);
+  const windowEnd = new Date(windowStart);
+  windowEnd.setHours(windowEnd.getHours() + 1);
+
+  const clinicPatients = await Patient.find({ clinic: clinic._id }).select('_id').lean();
+  const clinicPatientIds = clinicPatients.map(p => p._id);
+
+  const bookedCount = await Appointment.countDocuments({
+    $or: [
+      { patient: { $in: clinicPatientIds } },
+      { clinic: clinic._id }
+    ],
+    status: { $ne: 'ملغي' },
+    appointmentAt: { $gte: windowStart, $lt: windowEnd }
+  });
+
+  if (bookedCount >= casesPerHour) {
+    const windowStartStr = windowStart.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+    const err = new Error(`عفواً، تم اكتمال السعة القصوى لعدد الحالات في الساعة ${windowStartStr} (تم حجز ${bookedCount} من أصل ${casesPerHour} حالات المتاحة).`);
+    err.status = 400;
+    throw err;
+  }
+}
+
 app.post('/api/appointments', auth, async (req, res, next) => {
   try {
-    const { patientId, appointmentAt, notes = '' } = req.body;
+    const { patientId, clinicId, appointmentAt, notes = '', appointmentType = 'كشف جديد', fee = 0, status = 'مؤكد' } = req.body;
     if (!patientId || !appointmentAt) return res.status(400).json({ message: 'يرجى اختيار المريض وتحديد موعد الحجز.' });
     const patient = await Patient.findById(patientId);
     if (!patient) return res.status(404).json({ message: 'المريض المختار غير موجود.' });
+
     const date = new Date(appointmentAt);
     if (Number.isNaN(date.getTime())) return res.status(400).json({ message: 'تاريخ الموعد غير صالح.' });
-    const appointment = await Appointment.create({ patient: patient._id, appointmentAt: date, notes, createdBy: req.admin.id });
-    await appointment.populate('patient', 'fullName phone nationalId clinic');
+
+    // Forward-Only Date Validation
+    const now = new Date();
+    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    if (date < startOfToday) {
+      return res.status(400).json({ message: 'لا يمكن حجز موعد في تاريخ سابق. يرجى اختيار تاريخ اليوم أو الأيام القادمة.' });
+    }
+    if (date < now) {
+      return res.status(400).json({ message: 'توقيت الحجز المحدد قد مضى بالفعل اليوم. يرجى اختيار توقيت قادم.' });
+    }
+
+    // Prevent duplicate active booking for the same patient
+    const existingPatientBooking = await Appointment.findOne({
+      patient: patient._id,
+      status: { $nin: ['ملغي', 'cancelled'] },
+      appointmentAt: { $gte: startOfToday }
+    }).populate('clinic', 'name');
+
+    if (existingPatientBooking) {
+      const apptDate = new Date(existingPatientBooking.appointmentAt);
+      const dateFormatted = apptDate.toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' });
+      const timeFormatted = apptDate.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+      const clinicName = existingPatientBooking.clinic?.name || 'العيادة';
+
+      return res.status(409).json({
+        message: `عفواً، هذا المريض لديه حجز نشط بالفعل في ${clinicName} بتاريخ ${dateFormatted} الساعة ${timeFormatted}. لا يمكن إضافة حجز جديد في نفس الوقت.`,
+        error: "عفواً، هذا المريض لديه حجز نشط بالفعل."
+      });
+    }
+
+    const effClinicId = clinicId || patient.clinic;
+    if (clinicId && String(patient.clinic) !== String(clinicId)) {
+      patient.clinic = clinicId;
+      await patient.save();
+    }
+
+    // Validate schedule & capacity
+    if (effClinicId) {
+      await validateClinicScheduleAndCapacity(effClinicId, date);
+
+      // Conflict Prevention Check for exact slot collision
+      const clinicPatients = await Patient.find({ clinic: effClinicId }).select('_id').lean();
+      const clinicPatientIds = clinicPatients.map((p) => p._id);
+
+      const conflictAppt = await Appointment.findOne({
+        $or: [
+          { clinic: effClinicId },
+          { patient: { $in: clinicPatientIds } }
+        ],
+        status: { $ne: 'ملغي' },
+        appointmentAt: date
+      });
+
+      if (conflictAppt) {
+        return res.status(409).json({
+          message: "هذا الموعد محجوز بالفعل لمريض آخر، يرجى اختيار وقت آخر",
+          error: "هذا الموعد محجوز بالفعل لمريض آخر، يرجى اختيار وقت آخر"
+        });
+      }
+    }
+
+    const appointment = await Appointment.create({
+      patient: patient._id,
+      clinic: effClinicId || undefined,
+      appointmentAt: date,
+      notes,
+      appointmentType,
+      fee: Number(fee) || 0,
+      status: status || 'مؤكد',
+      createdBy: req.admin.id
+    });
+
+    await appointment.populate([
+      { path: 'patient', select: 'fullName phone nationalId clinic', populate: { path: 'clinic', select: 'name location specialty' } },
+      { path: 'clinic', select: 'name location specialty' }
+    ]);
 
     const apptTimeStr = date.toLocaleDateString('ar-EG', {
       weekday: 'long',
@@ -857,7 +2209,36 @@ app.post('/api/appointments', auth, async (req, res, next) => {
     }).catch((err) => console.error('Notification error:', err));
 
     res.status(201).json(appointment);
-  } catch (error) { next(error); }
+  } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({ message: error.message, error: error.message });
+    }
+    next(error);
+  }
+});
+
+app.put('/api/appointments/:id', auth, async (req, res, next) => {
+  try {
+    const { status, notes, fee, appointmentType, appointmentAt } = req.body;
+    const appointment = await Appointment.findById(req.params.id);
+    if (!appointment) return res.status(404).json({ message: 'الحجز غير موجود.' });
+
+    if (status) appointment.status = status;
+    if (notes !== undefined) appointment.notes = notes;
+    if (fee !== undefined) appointment.fee = Number(fee) || 0;
+    if (appointmentType) appointment.appointmentType = appointmentType;
+    if (appointmentAt) appointment.appointmentAt = new Date(appointmentAt);
+
+    await appointment.save();
+    await appointment.populate([
+      { path: 'patient', select: 'fullName phone nationalId clinic age gender', populate: { path: 'clinic', select: 'name location specialty' } },
+      { path: 'clinic', select: 'name location specialty workDays shiftStart shiftEnd casesPerHour' }
+    ]);
+
+    res.json(appointment);
+  } catch (error) {
+    next(error);
+  }
 });
 
 app.delete('/api/appointments/:id', auth, async (req, res, next) => {

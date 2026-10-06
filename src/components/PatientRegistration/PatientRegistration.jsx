@@ -20,9 +20,9 @@ import { api } from '../../api';
 // --- Validation Patterns ---
 const REGEX = {
   NAME: /^([ء-ي]{2,}\s+[ء-ي]{2,}\s+[ء-ي]{2,}(\s+[ء-ي]{2,})*|[a-zA-Z]{2,}\s+[a-zA-Z]{2,}\s+[a-zA-Z]{2,}(\s+[a-zA-Z]{2,})*)$/,
-  NATIONAL_ID: /^[0-9]{14}$/,
-  INTERNATIONAL_PHONE: /^(\+|00)?[0-9\s\-()]{7,20}$/
+  INTERNATIONAL_PHONE: /^01[0125]\d{8}$/
 };
+const EGYPTIAN_NATIONAL_ID_REGEX = /^[23]\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(0[1-4]|[1-3][1-9]|88)\d{5}$/;
 
 const initialForm = {
   fullName: '',
@@ -131,8 +131,8 @@ export default function PatientRegistration() {
       }
 
       case 'nationalId':
-        if (trimmed && !REGEX.NATIONAL_ID.test(trimmed)) {
-          error = 'الرقم القومي يجب أن يتكون من 14 رقم بالضبط';
+        if (trimmed && !EGYPTIAN_NATIONAL_ID_REGEX.test(trimmed)) {
+          error = 'الرقم القومي المصري غير صالح';
         }
         break;
 
@@ -313,8 +313,9 @@ export default function PatientRegistration() {
               />
             </Field>
 
-            <Field label="الرقم القومي" icon={CreditCard} error={errors.nationalId}>
+            <Field label="الرقم القومي" icon={CreditCard} error={errors.nationalId} required>
               <input
+              required
                 name="nationalId"
                 value={form.nationalId}
                 onChange={update}

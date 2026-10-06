@@ -9,7 +9,7 @@ const patientSchema = new mongoose.Schema({
   birthDate: Date,
   phone: { type: String, required: true, trim: true },
   clinic: { type: mongoose.Schema.Types.ObjectId, ref: 'Clinic' },
-  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin', required: true },
+  createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'Admin', required: false },
   medicalNotes: { type: String, trim: true, default: '' },
 }, { timestamps: true });
 

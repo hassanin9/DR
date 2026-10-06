@@ -4,6 +4,7 @@ import { AnimatePresence, motion } from 'framer-motion';
 import { AuthContext } from '../../AuthProvider';
 import { SubscriptionContext } from '../../SubscriptionProvider';
 import { useSidebarStats, formatBadgeCount } from '../../useSidebarStats';
+import { isDocpointOrDoctor, hasAccess, getEffectiveRole } from '../../utils/auth';
 import {
   BarChart3,
   CalendarDays,
@@ -39,12 +40,11 @@ const NAV_SECTIONS = [
   {
     id: 'management',
     label: 'MANAGEMENT',
-    restricted: true,
     items: [
-      { name: 'لوحة الحسابات والمالية', path: '/finance', icon: CreditCard },
+      { name: 'لوحة الحسابات والمالية', path: '/finance', icon: CreditCard, restricted: true },
       { name: 'الإحصائيات ', path: '/reports', icon: BarChart3, statKey: 'reports', badgeColor: '#3B66F5', restricted: true },
-      { name: 'المديونيات والأموال', path: '/Indebtedness', icon: Wallet, statKey: 'debts', badgeColor: '#FBA774' },
-      { name: 'إعدادات العيادة', path: '/settings', icon: Settings },
+      { name: 'المديونيات والأموال', path: '/Indebtedness', icon: Wallet, statKey: 'debts', badgeColor: '#FBA774', restricted: true },
+      { name: 'إعدادات العيادة', path: '/settings', icon: Settings, restricted: true },
     ],
   },
   {
@@ -336,15 +336,16 @@ export default function Sidebar({
   const { counts: stats, loading: statsLoading } = useSidebarStats();
   const sidebarRef = useRef(null);
 
-  const isAllowed = admin?.username === 'docpoint'  || admin?.role === 'doctor' || admin?.role === 'developer';
-  const isDev = admin?.role === 'developer';
+  const currentRole = admin?.role || getEffectiveRole(admin);
+  const isAllowed = isDocpointOrDoctor(currentRole);
+  const isDev = currentRole === 'developer';
 
   const roleLabel =
-    admin?.role === 'developer'
+    isDev
       ? 'مطوّر النظام'
-      : (admin?.username === 'docpoint'  || admin?.role === 'doctor')
+      : isDocpointOrDoctor(currentRole)
         ? 'طبيب أخصائي'
-        : 'موظف استقبال';
+        : 'إدارة النظام / موظف استقبال';
 
   const initials = getInitials(admin?.name || admin?.username);
 

@@ -1,6 +1,6 @@
-import { useContext, useState, useRef, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
+import { useContext, useState, useRef, useEffect } from "react";
+import { useNavigate } from "react-router-dom";
+import { AnimatePresence, motion } from "framer-motion";
 import {
   Activity,
   AlertCircle,
@@ -21,13 +21,21 @@ import {
   Trash2,
   UserPlus,
   X,
-} from 'lucide-react';
-import { AuthContext } from '../../AuthProvider';
-import { useNotifications, formatRelativeTimeArabic } from '../../NotificationContext';
+} from "lucide-react";
+import { AuthContext } from "../../AuthProvider";
+import {
+  useNotifications,
+  formatRelativeTimeArabic,
+} from "../../NotificationContext";
+import {
+  isDocpointOrDoctor,
+  hasAccess,
+  getEffectiveRole,
+} from "../../utils/auth";
 
 /* ─── helpers ────────────────────────────────────────────── */
 function getInitials(name) {
-  if (!name) return '؟';
+  if (!name) return "؟";
   const parts = name.trim().split(/\s+/);
   return parts.length >= 2 ? parts[0][0] + parts[1][0] : parts[0].slice(0, 2);
 }
@@ -38,11 +46,11 @@ function useClickOutside(ref, handler) {
       if (!ref.current || ref.current.contains(e.target)) return;
       handler();
     };
-    document.addEventListener('mousedown', listener);
-    document.addEventListener('touchstart', listener);
+    document.addEventListener("mousedown", listener);
+    document.addEventListener("touchstart", listener);
     return () => {
-      document.removeEventListener('mousedown', listener);
-      document.removeEventListener('touchstart', listener);
+      document.removeEventListener("mousedown", listener);
+      document.removeEventListener("touchstart", listener);
     };
   }, [ref, handler]);
 }
@@ -51,45 +59,50 @@ function useClickOutside(ref, handler) {
 const NOTIF_CONFIG = {
   appointment: {
     icon: CalendarPlus,
-    color: 'bg-indigo-50 text-indigo-600 border-indigo-100',
-    tag: 'موعد',
-    tagColor: 'bg-indigo-100/70 text-indigo-700',
+    color: "bg-indigo-50 text-indigo-600 border-indigo-100",
+    tag: "موعد",
+    tagColor: "bg-indigo-100/70 text-indigo-700",
   },
   patient: {
     icon: UserPlus,
-    color: 'bg-emerald-50 text-emerald-600 border-emerald-100',
-    tag: 'مريض',
-    tagColor: 'bg-emerald-100/70 text-emerald-700',
+    color: "bg-emerald-50 text-emerald-600 border-emerald-100",
+    tag: "مريض",
+    tagColor: "bg-emerald-100/70 text-emerald-700",
   },
   billing: {
     icon: CreditCard,
-    color: 'bg-amber-50 text-amber-600 border-amber-100',
-    tag: 'ماليات',
-    tagColor: 'bg-amber-100/70 text-amber-700',
+    color: "bg-amber-50 text-amber-600 border-amber-100",
+    tag: "ماليات",
+    tagColor: "bg-amber-100/70 text-amber-700",
   },
   urgent: {
     icon: AlertCircle,
-    color: 'bg-rose-50 text-rose-600 border-rose-100',
-    tag: 'عاجل',
-    tagColor: 'bg-rose-100/70 text-rose-700',
+    color: "bg-rose-50 text-rose-600 border-rose-100",
+    tag: "عاجل",
+    tagColor: "bg-rose-100/70 text-rose-700",
   },
   system: {
     icon: Activity,
-    color: 'bg-sky-50 text-sky-600 border-sky-100',
-    tag: 'تنبيه',
-    tagColor: 'bg-sky-100/70 text-sky-700',
+    color: "bg-sky-50 text-sky-600 border-sky-100",
+    tag: "تنبيه",
+    tagColor: "bg-sky-100/70 text-sky-700",
   },
 };
 
 /* ─── dropdown animation ─────────────────────────────────── */
 const dropdownVariants = {
   hidden: { opacity: 0, y: -8, scale: 0.97 },
-  visible: { opacity: 1, y: 0, scale: 1, transition: { type: 'spring', stiffness: 360, damping: 28 } },
+  visible: {
+    opacity: 1,
+    y: 0,
+    scale: 1,
+    transition: { type: "spring", stiffness: 360, damping: 28 },
+  },
   exit: { opacity: 0, y: -6, scale: 0.97, transition: { duration: 0.15 } },
 };
 
 /* ─── notifications panel ────────────────────────────────── */
-function NotificationsPanel({ onClose, navigate }) {
+function NotificationsPanel({ onClose, navigate, admin }) {
   const {
     notifications,
     unreadCount,
@@ -131,29 +144,37 @@ function NotificationsPanel({ onClose, navigate }) {
           </div>
           <div>
             <div className="flex items-center gap-2">
-              <span className="text-xs font-black text-slate-900">مركز الإشعارات</span>
+              <span className="text-xs font-black text-slate-900">
+                مركز الإشعارات
+              </span>
               {unreadCount > 0 && (
                 <span className="flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1.5 text-[9.5px] font-bold text-white shadow-2xs">
                   {unreadCount} جديد
                 </span>
               )}
             </div>
-            <p className="text-[10px] text-slate-400 font-medium mt-0.5">تحديثات فورية لنشاط العيادة</p>
+            <p className="text-[10px] text-slate-400 font-medium mt-0.5">
+              تحديثات فورية لنشاط العيادة
+            </p>
           </div>
         </div>
 
         <div className="flex items-center gap-1.5">
-          {unreadCount > 0 && (
-            <button
-              type="button"
-              onClick={markAllAsRead}
-              title="تحديد الكل كمقروء"
-              className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-sky-600 transition hover:bg-sky-50 hover:text-sky-700"
-            >
-              <CheckCheck size={13} />
-              <span>قراءة الكل</span>
-            </button>
-          )}
+          {unreadCount > 0 &&
+            (admin?.username === "docpoint" ||
+              admin?.role === "doctor" ||
+              admin?.role === "developer") && (
+              <button
+                type="button"
+                onClick={markAllAsRead}
+                title="تحديد الكل كمقروء"
+                className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-[11px] font-bold text-sky-600 transition hover:bg-sky-50 hover:text-sky-700"
+              >
+                <CheckCheck size={13} />
+                <span>قراءة الكل</span>
+              </button>
+            )}
+
           <button
             type="button"
             onClick={onClose}
@@ -169,14 +190,18 @@ function NotificationsPanel({ onClose, navigate }) {
         {loading && notifications.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-10 text-slate-400">
             <RotateCw size={22} className="animate-spin text-sky-600 mb-2" />
-            <span className="text-xs font-medium">جارٍ مزامنة الإشعارات...</span>
+            <span className="text-xs font-medium">
+              جارٍ مزامنة الإشعارات...
+            </span>
           </div>
         ) : notifications.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12 px-4 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-2xl bg-slate-50 text-slate-300 mb-3 border border-slate-100">
               <BellOff size={22} />
             </div>
-            <p className="text-xs font-bold text-slate-700">لا توجد إشعارات جديدة</p>
+            <p className="text-xs font-bold text-slate-700">
+              لا توجد إشعارات جديدة
+            </p>
             <p className="text-[11px] text-slate-400 mt-1 max-w-[200px]">
               أنت على اطلاع دائم بجميع مواعيد ومرضى العيادة
             </p>
@@ -191,7 +216,9 @@ function NotificationsPanel({ onClose, navigate }) {
                 key={n._id}
                 onClick={() => handleItemClick(n)}
                 className={`group relative flex items-start gap-3 p-3.5 transition-all cursor-pointer hover:bg-slate-50/90 ${
-                  !n.isRead ? 'bg-sky-50/40 border-r-[3px] border-r-sky-500' : 'bg-white'
+                  !n.isRead
+                    ? "bg-sky-50/40 border-r-[3px] border-r-sky-500"
+                    : "bg-white"
                 }`}
               >
                 {/* Category Icon */}
@@ -210,7 +237,9 @@ function NotificationsPanel({ onClose, navigate }) {
                     <div className="flex items-center gap-1.5 min-w-0">
                       <p
                         className={`text-xs truncate ${
-                          !n.isRead ? 'font-black text-slate-900' : 'font-bold text-slate-700'
+                          !n.isRead
+                            ? "font-black text-slate-900"
+                            : "font-bold text-slate-700"
                         }`}
                       >
                         {n.title}
@@ -233,14 +262,18 @@ function NotificationsPanel({ onClose, navigate }) {
                 </div>
 
                 {/* Delete button on hover */}
-                <button
-                  type="button"
-                  onClick={(e) => handleDelete(e, n._id)}
-                  title="حذف الإشعار"
-                  className="opacity-0 group-hover:opacity-100 transition-opacity p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 shrink-0"
-                >
-                  <Trash2 size={13} />
-                </button>
+                {(admin?.username === "docpoint" ||
+                  admin?.role === "doctor" ||
+                  admin?.role === "developer") && (
+                  <button
+                    type="button"
+                    onClick={(e) => handleDelete(e, n._id)}
+                    title="حذف الإشعار"
+                    className="opacity-0 group-hover:opacity-100 transition-opacity p-1 text-slate-400 hover:text-rose-600 rounded-lg hover:bg-rose-50 shrink-0"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                )}
               </div>
             );
           })
@@ -258,13 +291,17 @@ function NotificationsPanel({ onClose, navigate }) {
             <span>بث فوري متصل</span>
           </div>
 
-          <button
-            type="button"
-            onClick={clearAllNotifications}
-            className="text-[11px] font-bold text-slate-400 hover:text-rose-600 transition-colors"
-          >
-            مسح الكل
-          </button>
+          {(admin?.username === "docpoint" ||
+            admin?.role === "doctor" ||
+            admin?.role === "developer") && (
+            <button
+              type="button"
+              onClick={clearAllNotifications}
+              className="text-[11px] font-bold text-slate-400 hover:text-rose-600 transition-colors"
+            >
+              مسح الكل
+            </button>
+          )}
         </div>
       )}
     </motion.div>
@@ -273,12 +310,13 @@ function NotificationsPanel({ onClose, navigate }) {
 
 /* ─── profile dropdown ──────────────────────────────────── */
 function ProfilePanel({ admin, logout, navigate, onClose }) {
+  const currentRole = admin?.role || getEffectiveRole(admin);
   const roleLabel =
-    admin?.role === 'developer'
-      ? 'مطوّر النظام'
-      : (admin?.username === 'docpoint' )
-      ? 'طبيب مسؤول'
-      : 'موظف استقبال';
+    currentRole === "developer"
+      ? "مطوّر النظام"
+      : isDocpointOrDoctor(currentRole)
+        ? "طبيب مسؤول"
+        : "إدارة النظام / موظف استقبال";
 
   const initials = getInitials(admin?.name || admin?.username);
 
@@ -298,9 +336,9 @@ function ProfilePanel({ admin, logout, navigate, onClose }) {
         <div className="min-w-0">
           <div className="flex items-center gap-1">
             <p className="truncate text-xs font-bold text-slate-900">
-              {admin?.name || admin?.username || 'Docpoint'}
+              {admin?.name || admin?.username || "Docpoint"}
             </p>
-            {(admin?.username === 'docpoint') && (
+            {isDocpointOrDoctor(currentRole) && (
               <ShieldCheck size={12} className="shrink-0 text-sky-600" />
             )}
           </div>
@@ -313,11 +351,11 @@ function ProfilePanel({ admin, logout, navigate, onClose }) {
 
       {/* actions */}
       <div className="p-2 space-y-1">
-        {(admin?.username === 'docpoint'  || admin?.role === 'doctor' || admin?.role === 'developer') && (
+        {isDocpointOrDoctor(currentRole) && (
           <button
             type="button"
             onClick={() => {
-              navigate('/settings');
+              navigate("/settings");
               onClose();
             }}
             className="flex w-full items-center gap-2.5 rounded-xl px-3 py-2 text-xs font-bold text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900"
@@ -351,7 +389,7 @@ export default function Topbar({ onMenuClick }) {
   const navigate = useNavigate();
 
   const [searchFocused, setSearchFocused] = useState(false);
-  const [searchValue, setSearchValue] = useState('');
+  const [searchValue, setSearchValue] = useState("");
   const [showNotifications, setShowNotifications] = useState(false);
   const [showProfile, setShowProfile] = useState(false);
 
@@ -366,18 +404,18 @@ export default function Topbar({ onMenuClick }) {
   /* ⌘K / Ctrl+K shortcut to focus search */
   useEffect(() => {
     const handler = (e) => {
-      if ((e.metaKey || e.ctrlKey) && e.key === 'k') {
+      if ((e.metaKey || e.ctrlKey) && e.key === "k") {
         e.preventDefault();
-        document.getElementById('topbar-search')?.focus();
+        document.getElementById("topbar-search")?.focus();
       }
-      if (e.key === 'Escape') {
+      if (e.key === "Escape") {
         setShowNotifications(false);
         setShowProfile(false);
-        document.getElementById('topbar-search')?.blur();
+        document.getElementById("topbar-search")?.blur();
       }
     };
-    document.addEventListener('keydown', handler);
-    return () => document.removeEventListener('keydown', handler);
+    document.addEventListener("keydown", handler);
+    return () => document.removeEventListener("keydown", handler);
   }, []);
 
   return (
@@ -446,21 +484,21 @@ export default function Topbar({ onMenuClick }) {
 
       {/* ── Center: Search Bar ── */}
       <motion.div
-        animate={{ width: searchFocused ? '100%' : 'auto' }}
-        transition={{ type: 'spring', stiffness: 300, damping: 30 }}
+        animate={{ width: searchFocused ? "100%" : "auto" }}
+        transition={{ type: "spring", stiffness: 300, damping: 30 }}
         className="relative hidden flex-1 max-w-sm xs:flex md:max-w-md"
       >
         <div
           className={`flex w-full items-center gap-2 rounded-2xl border px-3.5 py-2 transition-all duration-200 ${
             searchFocused
-              ? 'border-sky-400 bg-white shadow-md shadow-sky-500/10 ring-2 ring-sky-100'
-              : 'border-slate-200/80 bg-slate-50/80 hover:border-slate-300'
+              ? "border-sky-400 bg-white shadow-md shadow-sky-500/10 ring-2 ring-sky-100"
+              : "border-slate-200/80 bg-slate-50/80 hover:border-slate-300"
           }`}
         >
           <Search
             size={14}
             className={`shrink-0 transition-colors duration-200 ${
-              searchFocused ? 'text-sky-600' : 'text-slate-400'
+              searchFocused ? "text-sky-600" : "text-slate-400"
             }`}
           />
           <input
@@ -479,7 +517,7 @@ export default function Topbar({ onMenuClick }) {
               type="button"
               onMouseDown={(e) => {
                 e.preventDefault();
-                setSearchValue('');
+                setSearchValue("");
               }}
               className="flex h-5 w-5 shrink-0 items-center justify-center rounded-md text-slate-400 hover:bg-slate-200 hover:text-slate-600 transition-colors"
             >
@@ -498,7 +536,7 @@ export default function Topbar({ onMenuClick }) {
         {/* Small Screen: New Patient icon */}
         <button
           type="button"
-          onClick={() => navigate('/register')}
+          onClick={() => navigate("/register")}
           title="تسجيل مريض جديد"
           className="flex h-9 w-9 items-center justify-center rounded-2xl border border-sky-100 bg-sky-50 text-sky-700 transition hover:bg-sky-100 md:hidden"
         >
@@ -519,18 +557,21 @@ export default function Topbar({ onMenuClick }) {
             aria-label="مركز الإشعارات"
             className={`relative flex h-9 w-9 items-center justify-center rounded-2xl border transition ${
               showNotifications
-                ? 'border-sky-300 bg-sky-50 text-sky-700 shadow-xs'
-                : 'border-slate-200/80 bg-slate-50/80 text-slate-600 hover:bg-white hover:text-slate-900'
+                ? "border-sky-300 bg-sky-50 text-sky-700 shadow-xs"
+                : "border-slate-200/80 bg-slate-50/80 text-slate-600 hover:bg-white hover:text-slate-900"
             }`}
           >
-            <Bell size={16} className={unreadCount > 0 ? 'text-slate-800' : 'text-slate-500'} />
+            <Bell
+              size={16}
+              className={unreadCount > 0 ? "text-slate-800" : "text-slate-500"}
+            />
             {unreadCount > 0 && (
               <>
                 {/* Ping animation effect */}
                 <span className="absolute -top-0.5 -left-0.5 flex h-4 w-4">
                   <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-75" />
                   <span className="relative flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-500 px-1 text-[9px] font-black text-white shadow-xs">
-                    {unreadCount > 9 ? '+9' : unreadCount}
+                    {unreadCount > 9 ? "+9" : unreadCount}
                   </span>
                 </span>
               </>
@@ -542,6 +583,7 @@ export default function Topbar({ onMenuClick }) {
               <NotificationsPanel
                 onClose={() => setShowNotifications(false)}
                 navigate={navigate}
+                admin={admin}
               />
             )}
           </AnimatePresence>
@@ -566,9 +608,9 @@ export default function Topbar({ onMenuClick }) {
             <div className="hidden text-right leading-tight sm:block">
               <div className="flex items-center gap-1">
                 <span className="text-xs font-bold text-slate-900">
-                  {admin?.name || admin?.username || 'المسؤول'}
+                  {admin?.name || admin?.username || "المسؤول"}
                 </span>
-                {admin?.username === 'docpoint' && (
+                {isDocpointOrDoctor(admin?.role || getEffectiveRole(admin)) && (
                   <ShieldCheck size={11} className="shrink-0 text-sky-600" />
                 )}
               </div>
@@ -580,7 +622,7 @@ export default function Topbar({ onMenuClick }) {
             <ChevronDown
               size={12}
               className={`hidden shrink-0 text-slate-400 transition-transform duration-200 sm:block ${
-                showProfile ? 'rotate-180' : ''
+                showProfile ? "rotate-180" : ""
               }`}
             />
           </button>

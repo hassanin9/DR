@@ -1,5 +1,6 @@
 /* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, useCallback, useMemo } from 'react';
+import { getEffectiveRole, isDocpointOrDoctor, isDocpointDoctor, hasAccess, getRoleMeta } from './utils/auth';
 
 export const AuthContext = createContext(null);
 
@@ -74,16 +75,77 @@ export default function AuthProvider({ children }) {
     });
   }, []);
 
+  // حساب الدور الفعلي باستخدام الدالة الموحدة
+  const effectiveRole = useMemo(() => {
+    return getEffectiveRole(admin);
+  }, [admin]);
+
+  const isDeveloper = effectiveRole === 'developer';
+  // Doctor automatically inherits all docpoint privileges
+  const isDoctor = isDocpointOrDoctor(effectiveRole);
+  const isDocpoint = isDocpointOrDoctor(effectiveRole);
+  const isAdmin = effectiveRole === 'admin';
+  const isSuperAdmin = isDocpointOrDoctor(effectiveRole);
+
+  const checkAccess = useCallback((requiredLevel) => {
+    return hasAccess(effectiveRole, requiredLevel);
+  }, [effectiveRole]);
+
+  // فحص الصلاحيات الدقيقة
+  const hasPermission = useCallback((permissionKey) => {
+    switch (permissionKey) {
+      case 'system_diagnostics':
+      case 'license_generation':
+      case 'ai_configs':
+      case 'db_maintenance':
+      case 'staff_write':
+      case 'role_escalation':
+        return isDocpointOrDoctor(effectiveRole);
+      case 'staff_view':
+      case 'clinical_write':
+      case 'clinical_view':
+        return Boolean(admin);
+      default:
+        return false;
+    }
+  }, [effectiveRole, admin]);
+
   // تجهيز كائن القيمة مع الحفاظ على الأداء
   const value = useMemo(() => ({
     admin,
+    user: admin,
     token,
+    loading: false,
+    role: effectiveRole,
+    effectiveRole,
+    isDeveloper,
+    isDoctor,
+    isDocpoint,
+    isAdmin,
+    isSuperAdmin,
+    isDocpointDoctor: isDocpointDoctor(admin),
+    hasAccess: checkAccess,
+    hasPermission,
+    roleMeta: getRoleMeta(effectiveRole),
     isAuthenticated: Boolean(admin && token),
-    isSuperAdmin: admin?.username === 'docpoint'   || admin?.role === 'developer',
     login,
     logout,
     updateAdmin,
-  }), [admin, token, login, logout, updateAdmin]);
+  }), [
+    admin,
+    token,
+    effectiveRole,
+    isDeveloper,
+    isDoctor,
+    isDocpoint,
+    isAdmin,
+    isSuperAdmin,
+    checkAccess,
+    hasPermission,
+    login,
+    logout,
+    updateAdmin
+  ]);
 
   return (
     <AuthContext.Provider value={value}>

@@ -19,6 +19,7 @@ import {
   Building2,
   Trash2,
   Printer,
+  ArrowUpLeft,
   RefreshCw,
   FileText,
   X,
@@ -586,183 +587,214 @@ export default function Indebtedness() {
                       Math.round((item.totalPaid / (item.totalCost || 1)) * 100)
                     );
 
-                    return (
-                      <motion.div
-                        key={p._id}
-                        initial={{ opacity: 0, y: 10 }}
-                        animate={{ opacity: 1, y: 0 }}
-                        exit={{ opacity: 0, scale: 0.96 }}
-                        layout
-                        className="group relative flex flex-col justify-between overflow-hidden rounded-3xl border border-slate-200/80 bg-white/95 p-5 sm:p-6 shadow-2xs shadow-slate-200/40 transition hover:border-sky-200 hover:shadow-md"
-                      >
-                        <div className="space-y-4">
-                          {/* 1. Header: Avatar + Patient Info + Actions */}
-                          <div className="flex items-start justify-between gap-3">
-                            <div className="flex min-w-0 items-center gap-3">
-                              {/* Avatar */}
-                              <div
-                                style={{ background: SIGNATURE_GRADIENT }}
-                                className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white font-black text-sm shadow-xs"
-                              >
-                                <span>{initials}</span>
-                                <span className="absolute -bottom-1 -left-1 flex h-3.5 w-3.5 items-center justify-center rounded-full border-2 border-white bg-[#F54B5E]">
-                                  <span className="h-1 w-1 rounded-full bg-white animate-ping" />
-                                </span>
-                              </div>
+return (
+  <motion.div
+    key={p._id}
+    initial={{ opacity: 0, y: 10 }}
+    animate={{ opacity: 1, y: 0 }}
+    exit={{ opacity: 0, scale: 0.96 }}
+    layout
+    className="group relative flex flex-col justify-between overflow-hidden rounded-3xl border border-slate-200/80 bg-white/95 p-4.5 shadow-2xs shadow-slate-200/50 transition-all duration-200 hover:-translate-y-0.5 hover:border-sky-300 hover:shadow-md"
+  >
+    <div className="space-y-3.5">
+      {/* 1. Header: Avatar + Patient Info + Profile Link */}
+      <div className="flex items-start justify-between gap-2.5">
+        <div className="flex min-w-0 items-center gap-2.5">
+          {/* Avatar with Pulsing Debt Dot */}
+          <div className="relative shrink-0">
+            <div
+              className={`flex h-11 w-11 items-center justify-center rounded-2xl text-xs font-black text-white shadow-xs ${
+                p.gender === 'أنثى' || p.gender === 'female'
+                  ? 'bg-gradient-to-tr from-rose-500 via-indigo-500 to-sky-500'
+                  : 'bg-gradient-to-tr from-sky-600 via-indigo-600 to-sky-500'
+              }`}
+            >
+              {initials}
+            </div>
+            <span className="absolute -bottom-0.5 -left-0.5 flex h-3 w-3 items-center justify-center rounded-full border-2 border-white bg-rose-500">
+              <span className="h-1 w-1 rounded-full bg-white animate-ping" />
+            </span>
+          </div>
 
-                              <div className="min-w-0">
-                                <Link
-                                  to={`/patient-profile/${p._id}`}
-                                  className="truncate text-sm font-black text-slate-900 hover:text-sky-600 hover:underline transition block"
-                                >
-                                  {p.fullName}
-                                </Link>
-                                <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-[11px] text-slate-400">
-                                  <span>{p.gender || 'مريض'}</span>
-                                  {p.age ? <span>· {p.age} سنة</span> : null}
-                                </div>
-                              </div>
-                            </div>
+          {/* Name & Demographics */}
+          <div className="min-w-0">
+            <Link
+              to={`/patient-profile/${p._id}`}
+              className="truncate text-sm font-black text-slate-900 transition hover:text-sky-600 hover:underline block"
+              title={p.fullName || 'مريض بدون اسم'}
+            >
+              {p.fullName || 'مريض بدون اسم'}
+            </Link>
 
-                            {/* Toolbar Buttons */}
-                            <div className="flex shrink-0 items-center gap-1 rounded-xl border border-slate-100 bg-slate-50 p-1">
-                              {p.phone && (
-                                <>
-                                  <button
-                                    type="button"
-                                    onClick={() =>
-                                      sendWhatsAppDebtReminder(
-                                        p,
-                                        item.clinic?.name,
-                                        item.totalRemaining
-                                      )
-                                    }
-                                    title="إرسال تذكير واتساب بالمديونية"
-                                    className="rounded-lg p-1.5 text-slate-500 hover:bg-emerald-50 hover:text-emerald-600 transition"
-                                  >
-                                    <MessageSquare size={13} />
-                                  </button>
-                                  <a
-                                    href={`tel:${p.phone}`}
-                                    title="اتصال هاتفي"
-                                    className="rounded-lg p-1.5 text-slate-500 hover:bg-sky-50 hover:text-sky-600 transition"
-                                  >
-                                    <Phone size={13} />
-                                  </a>
-                                </>
-                              )}
-                              <Link
-                                to={`/patient-profile/${p._id}`}
-                                title="عرض الملف الطبي"
-                                className="rounded-lg p-1.5 text-slate-500 hover:bg-sky-50 hover:text-sky-600 transition"
-                              >
-                                <ExternalLink size={13} />
-                              </Link>
-                            </div>
-                          </div>
+            <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
+              <span className="font-semibold text-slate-600">
+                {p.gender || 'مريض'}
+              </span>
+              {p.age !== undefined && p.age !== null && (
+                <>
+                  <span>•</span>
+                  <span>{p.age} سنة</span>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
 
-                          {/* 2. Clinic and Status Pill Container */}
-                          <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-slate-100 bg-slate-50/80 px-3 py-2 text-xs">
-                            <div className="flex min-w-0 items-center gap-1.5 font-bold text-slate-700">
-                              <Building2 size={12} className="shrink-0 text-sky-600" />
-                              <span className="truncate">{item.clinic?.name || 'عيادة عامة'}</span>
-                            </div>
-                            <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2 py-0.5 text-[10.5px] font-bold text-rose-700">
-                              <span className="h-1.5 w-1.5 rounded-full bg-[#F54B5E] animate-pulse" />
-                              مديونية معلقة
-                            </span>
-                          </div>
+        {/* Quick Link to Profile */}
+        <Link
+          to={`/patient-profile/${p._id}`}
+          title="عرض الملف الطبي"
+          className="flex h-8 w-8 shrink-0 items-center justify-center rounded-xl bg-slate-50 text-slate-400 transition hover:bg-sky-50 hover:text-sky-600"
+        >
+          <ArrowUpLeft size={15} />
+        </Link>
+      </div>
 
-                          {/* 3. Financial Showcase Box */}
-                          <div className="rounded-2xl border border-rose-100 bg-rose-50/40 p-3.5">
-                            <div className="flex items-baseline justify-between">
-                              <span className="text-[11px] font-bold text-rose-900">
-                                المتبقي المطلوب سداده:
-                              </span>
-                              <div className="flex items-baseline gap-1">
-                                <span className="text-xl font-black text-rose-600">
-                                  {item.totalRemaining.toLocaleString('ar-EG')}
-                                </span>
-                                <span className="text-xs font-bold text-rose-600">ج.م</span>
-                              </div>
-                            </div>
+      {/* 2. Clinic & Debt Status Row */}
+      <div className="grid grid-cols-2 gap-2 border-t border-slate-100 pt-3">
+        {/* Clinic Info */}
+        <div className="flex min-w-0 items-center gap-1.5 rounded-xl border border-slate-100 bg-slate-50/70 px-2.5 py-1.5">
+          <Building2 size={12} className="shrink-0 text-sky-600" />
+          <span className="truncate text-[11px] font-bold text-slate-700">
+            {item.clinic?.name || 'عيادة عامة'}
+          </span>
+        </div>
 
-                            {/* Progress bar */}
-                            <div className="mt-2.5">
-                              <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-200/80 p-0.5">
-                                <div
-                                  style={{ width: `${paidPercent}%` }}
-                                  className="h-full rounded-full bg-[#38C698] shadow-2xs transition-all duration-500"
-                                />
-                                <div
-                                  style={{ width: `${100 - paidPercent}%` }}
-                                  className="h-full rounded-full bg-[#F54B5E] shadow-2xs transition-all duration-500"
-                                />
-                              </div>
-                            </div>
+        {/* Debt Tag */}
+        <div className="flex items-center justify-center gap-1.5 rounded-xl border border-rose-100 bg-rose-50/60 px-2 py-1.5">
+          <span className="h-1.5 w-1.5 rounded-full bg-rose-500 animate-pulse shrink-0" />
+          <span className="truncate text-[10.5px] font-bold text-rose-700">مديونية معلقة</span>
+        </div>
+      </div>
 
-                            {/* Mini numbers */}
-                            <div className="mt-2.5 flex items-center justify-between text-[11px] text-slate-500 pt-2 border-t border-rose-100">
-                              <span>التكلفة: <b>{item.totalCost.toLocaleString('ar-EG')} ج</b></span>
-                              <span className="text-emerald-700 font-bold">
-                                المسدد: {item.totalPaid.toLocaleString('ar-EG')} ج ({paidPercent}%)
-                              </span>
-                            </div>
-                          </div>
+      {/* 3. Financial Showcase Card */}
+      <div className="rounded-2xl border border-rose-100 bg-gradient-to-br from-rose-50/40 to-slate-50/60 p-3">
+        <div className="flex items-baseline justify-between">
+          <span className="text-[10.5px] font-bold text-rose-900/80">
+            المتبقي المطلوب:
+          </span>
+          <div className="flex items-baseline gap-1">
+            <span className="text-lg font-black text-rose-600 font-mono">
+              {item.totalRemaining.toLocaleString('ar-EG')}
+            </span>
+            <span className="text-[10px] font-bold text-rose-600">ج.م</span>
+          </div>
+        </div>
 
-                          {/* 4. Visits accordion toggle */}
-                          {item.visits && item.visits.length > 0 && (
-                            <div className="border-t border-slate-100 pt-2">
-                              <button
-                                type="button"
-                                onClick={() => toggleVisits(p._id)}
-                                className="flex w-full items-center justify-between text-xs font-bold text-slate-600 hover:text-slate-900 transition py-1"
-                              >
-                                <span>تفاصيل الكشوفات المتبقية ({item.visits.length})</span>
-                                <ChevronDown
-                                  size={14}
-                                  className={`transition-transform duration-200 ${
-                                    isExpanded ? 'rotate-180' : ''
-                                  }`}
-                                />
-                              </button>
+        {/* Progress bar with percentage preview */}
+        <div className="mt-2">
+          <div className="flex h-2 w-full overflow-hidden rounded-full bg-slate-200/70 p-0.5">
+            <div
+              style={{ width: `${paidPercent}%` }}
+              className="h-full rounded-full bg-emerald-500 transition-all duration-500"
+            />
+            <div
+              style={{ width: `${100 - paidPercent}%` }}
+              className="h-full rounded-full bg-rose-500 transition-all duration-500"
+            />
+          </div>
+        </div>
 
-                              {isExpanded && (
-                                <div className="mt-2 space-y-1.5">
-                                  {item.visits.map((v) => (
-                                    <div
-                                      key={v._id}
-                                      className="flex items-center justify-between rounded-xl bg-slate-50 p-2 text-[11px]"
-                                    >
-                                      <span className="font-bold text-slate-800">{v.title}</span>
-                                      <span className="font-mono text-rose-600 font-black">
-                                        متبقي {v.remaining.toLocaleString('ar-EG')} ج
-                                      </span>
-                                    </div>
-                                  ))}
-                                </div>
-                              )}
-                            </div>
-                          )}
-                        </div>
+        {/* Financial Mini Stats */}
+        <div className="mt-2 flex items-center justify-between border-t border-rose-100/60 pt-1.5 text-[10px] text-slate-500">
+          <span>التكلفة: <b className="text-slate-700">{item.totalCost.toLocaleString('ar-EG')}</b></span>
+          <span className="font-bold text-emerald-700">
+            سُدد: {paidPercent}%
+          </span>
+        </div>
+      </div>
 
-                        {/* 5. Bottom CTA: Settle Debt Button */}
-                        <div className="mt-4 pt-3 border-t border-slate-100">
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setSelectedPatientForPay(item);
-                              setPatientPayAmount(item.totalRemaining);
-                            }}
-                            className="flex w-full items-center justify-center gap-2 rounded-2xl py-2.5 text-xs font-bold text-white shadow-sm transition active:scale-95"
-                            style={{ background: SIGNATURE_GRADIENT }}
-                          >
-                            <CreditCard size={14} />
-                            <span>سداد دفعة للمريض</span>
-                          </button>
-                        </div>
-                      </motion.div>
-                    );
+      {/* 4. Visits Accordion Toggle */}
+      {item.visits && item.visits.length > 0 && (
+        <div className="border-t border-slate-100 pt-2">
+          <button
+            type="button"
+            onClick={() => toggleVisits(p._id)}
+            className="flex w-full items-center justify-between py-0.5 text-[11px] font-bold text-slate-600 transition hover:text-sky-600"
+          >
+            <span>الكشوفات المعلقة ({item.visits.length})</span>
+            <ChevronDown
+              size={13}
+              className={`transition-transform duration-200 text-slate-400 ${
+                isExpanded ? 'rotate-180 text-sky-600' : ''
+              }`}
+            />
+          </button>
+
+          {isExpanded && (
+            <div className="mt-2 space-y-1 max-h-36 overflow-y-auto pr-0.5 scrollbar-thin">
+              {item.visits.map((v) => (
+                <div
+                  key={v._id}
+                  className="flex items-center justify-between rounded-lg bg-slate-50/90 px-2 py-1.5 text-[10.5px]"
+                >
+                  <span className="truncate max-w-[120px] font-semibold text-slate-700">
+                    {v.title}
+                  </span>
+                  <span className="font-mono font-bold text-rose-600 shrink-0">
+                    {v.remaining.toLocaleString('ar-EG')} ج
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+    </div>
+
+    {/* 5. Bottom Actions Row */}
+    <div className="mt-3.5 border-t border-slate-100 pt-2.5">
+      <div className="flex items-center justify-between gap-1.5">
+        {/* Quick Contact Buttons */}
+        <div className="flex items-center gap-1">
+          {p.phone && (
+            <>
+              {/* WhatsApp Debt Reminder */}
+              <button
+                type="button"
+                onClick={() =>
+                  sendWhatsAppDebtReminder(
+                    p,
+                    item.clinic?.name,
+                    item.totalRemaining
+                  )
+                }
+                title="إرسال تذكير واتساب بالمديونية"
+                className="flex h-7.5 items-center gap-1 rounded-xl border border-emerald-200 bg-emerald-50 px-2 text-[11px] font-bold text-emerald-700 transition hover:bg-emerald-100 active:scale-95"
+              >
+                <MessageSquare size={12} className="text-emerald-600" />
+                <span>تذكير</span>
+              </button>
+
+              {/* Direct Phone Call */}
+              <a
+                href={`tel:${p.phone}`}
+                title="اتصال هاتفي"
+                className="flex h-7.5 w-7.5 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-600 transition hover:bg-slate-50 hover:text-slate-900"
+              >
+                <Phone size={12} />
+              </a>
+            </>
+          )}
+        </div>
+
+        {/* Primary CTA (Settle Debt) */}
+        <button
+          type="button"
+          onClick={() => {
+            setSelectedPatientForPay(item);
+            setPatientPayAmount(item.totalRemaining);
+          }}
+          className="inline-flex h-7.5 items-center gap-1.5 rounded-xl px-2.5 text-[11px] font-bold text-white shadow-2xs transition hover:brightness-105 active:scale-95"
+          style={{ background: SIGNATURE_GRADIENT }}
+        >
+          <CreditCard size={12} />
+          <span>سداد</span>
+        </button>
+      </div>
+    </div>
+  </motion.div>
+);
                   })}
                 </AnimatePresence>
               </div>
