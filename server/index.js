@@ -25,7 +25,37 @@ import { isDocpointOrDoctor, hasAccess, getEffectiveRole, isDocpointDoctor } fro
 const app = express();
 const port = process.env.PORT || 5000;
 
-app.use(cors());
+const localOrigins = [
+  'http://localhost:5173',
+  'http://localhost:4173',
+  'http://127.0.0.1:5173',
+  'http://127.0.0.1:4173',
+];
+const vercelOrigins = [
+  process.env.VERCEL_URL,
+  process.env.VERCEL_BRANCH_URL,
+  process.env.VERCEL_PROJECT_PRODUCTION_URL,
+].filter(Boolean).map((host) => `https://${host.replace(/^https?:\/\//, '')}`);
+const configuredOrigins = [
+  ...(process.env.CORS_ORIGINS || '').split(',').map((origin) => origin.trim()).filter(Boolean),
+  process.env.FRONTEND_ORIGIN?.trim(),
+  ...vercelOrigins,
+].filter(Boolean);
+const allowedOrigins = new Set([...localOrigins, ...configuredOrigins]);
+
+const corsOptions = {
+  origin: (origin, callback) => {
+    // Non-browser requests and same-origin requests do not send an Origin header.
+    if (!origin || allowedOrigins.has(origin)) return callback(null, true);
+    callback(new Error('Origin is not allowed by the CORS policy.'));
+  },
+  credentials: true,
+  methods: ['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+  allowedHeaders: ['Content-Type', 'Authorization'],
+  optionsSuccessStatus: 204,
+};
+
+app.use(cors(corsOptions));
 app.use(express.json());
 
 // Database connection middleware - ensures cached DB connection for every request
