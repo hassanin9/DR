@@ -3060,245 +3060,268 @@ export default function PatientProfile() {
         </div>
       </div>
 
-      {/* ── MODAL: TREATMENT PLAN ITEM FORM ── */}
-      <AnimatePresence>
-        {showPlanModal && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
-            <motion.form
-  initial={{ opacity: 0, scale: 0.96, y: 10 }}
-  animate={{ opacity: 1, scale: 1, y: 0 }}
-  exit={{ opacity: 0, scale: 0.96, y: 10 }}
-  transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
-  onSubmit={handleAddOrEditPlanItem}
-  className="w-full max-w-lg rounded-[28px] sm:rounded-[32px] border border-white/80 bg-white/95 p-5 sm:p-6 shadow-2xl shadow-slate-900/15 backdrop-blur-2xl space-y-4 antialiased text-slate-800"
->
-  {/* ── Apple Header ── */}
-  <div className="flex items-center justify-between border-b border-slate-100 pb-3.5">
-    <div className="flex items-center gap-2.5">
-      <span
-        className="flex h-8 w-8 items-center justify-center rounded-xl text-white shadow-xs"
-        style={{ background: SIGNATURE_GRADIENT }}
+     {/* ── MODAL: TREATMENT PLAN ITEM FORM ── */}
+<AnimatePresence>
+  {showPlanModal && (
+    <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-900/50 backdrop-blur-sm overflow-y-auto">
+      <motion.form
+        initial={{ opacity: 0, scale: 0.96, y: 10 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.96, y: 10 }}
+        transition={{ duration: 0.22, ease: [0.16, 1, 0.3, 1] }}
+        onSubmit={handleAddOrEditPlanItem}
+        className="w-full max-w-5xl max-h-[92vh] flex flex-col rounded-[28px] sm:rounded-[36px] border border-white/80 bg-white/95 p-5 sm:p-7 shadow-2xl shadow-slate-900/20 backdrop-blur-2xl antialiased text-slate-800 my-auto"
       >
-        <ClipboardList size={16} />
-      </span>
-      <div>
-        <h4 className="text-sm font-black text-slate-900 tracking-tight">
-          {editingPlanIndex !== null
-            ? "تعديل إجراء في الخطة العلاجية"
-            : "إضافة إجراء جديد للخطة العلاجية"}
-        </h4>
-        <span className="text-[10.5px] font-medium text-slate-400 block -mt-0.5">
-          DocPoint Treatment Planner
-        </span>
-      </div>
-    </div>
-
-    <button
-      type="button"
-      onClick={() => setShowPlanModal(false)}
-      className="rounded-full p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition active:scale-95"
-    >
-      <X size={16} />
-    </button>
-  </div>
-
-  {/* ── Procedure Name & Smart Presets ── */}
-  <div className="space-y-2">
-    <label className="text-xs font-bold text-slate-800 flex items-center justify-between">
-      <span>اسم الإجراء الطبي <span className="text-rose-500">*</span></span>
-      <span className="text-[10px] font-normal text-slate-400">اختر من المقترحات أو اكتب يدوياً</span>
-    </label>
-    
-    <input
-      required
-      value={planForm.procedureName}
-      onChange={(e) =>
-        setPlanForm({ ...planForm, procedureName: e.target.value })
-      }
-      placeholder="مثال: حشو عصب وإعادة بناء السن..."
-      className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3.5 py-2.5 text-xs font-bold text-slate-800 placeholder:text-slate-400 outline-none transition focus:border-slate-400 focus:bg-white focus:ring-2 focus:ring-slate-100"
-    />
-
-    {/* Quick Presets Pills */}
-    <div className="flex flex-wrap gap-1.5 pt-0.5">
-      {PROCEDURE_PRESETS.map((preset, pIdx) => {
-        const isSelected = planForm.procedureName === preset;
-        return (
-          <button
-            key={pIdx}
-            type="button"
-            onClick={() =>
-              setPlanForm({ ...planForm, procedureName: preset })
-            }
-            className={`rounded-full border px-2.5 py-1 text-[10.5px] font-bold transition ${
-              isSelected
-                ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
-                : "bg-slate-50 text-slate-600 border-slate-200/80 hover:bg-slate-100 hover:text-slate-900"
-            }`}
-          >
-            + {preset}
-          </button>
-        );
-      })}
-    </div>
-  </div>
-
-  {/* ── Target Tooth Selection Card ── */}
-  <div className="rounded-2xl border border-slate-200/70 bg-slate-50/50 p-3.5 space-y-2">
-    <div className="flex items-center justify-between">
-      <label className="text-xs font-bold text-slate-800">
-        السن المستهدف (FDI Dentition)
-      </label>
-      {planForm.targetTooth && planForm.targetTooth !== "عام" && (
-        <span className="text-[10.5px] font-black text-sky-700 bg-sky-50 border border-sky-200/60 px-2 py-0.5 rounded-full">
-          {TOOTH_SHORT_NAMES[planForm.targetTooth] || `سن #${planForm.targetTooth}`}
-        </span>
-      )}
-    </div>
-
-    <div className="flex items-center gap-2">
-      <select
-        value={planForm.targetTooth}
-        onChange={(e) => {
-          const val = e.target.value;
-          const teethArr = val !== "عام" ? [Number(val)] : [];
-          setPlanForm({
-            ...planForm,
-            targetTooth: val,
-            targetTeeth: teethArr,
-          });
-        }}
-        className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-bold text-slate-800 outline-none transition focus:border-slate-400"
-      >
-        <option value="عام">إجراء عام (بدون سن محدد)</option>
-        {Object.keys(FDI_TEETH_NAMES).map((num) => (
-          <option key={num} value={num}>
-            #{num} — {FDI_TEETH_NAMES[num]}
-          </option>
-        ))}
-      </select>
-
-      {planForm.targetTooth && planForm.targetTooth !== "عام" && (
-        <div className="flex h-10 w-9 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-white p-1 shadow-2xs">
-          <AnatomicalTooth
-            toothNumber={planForm.targetTooth}
-            status={planForm.status}
-            size="xs"
-          />
-        </div>
-      )}
-    </div>
-  </div>
-
-  {/* ── Sessions & Execution Status ── */}
-  <div className="grid grid-cols-2 gap-3">
-    <div className="space-y-1">
-      <label className="text-xs font-bold text-slate-700 block">
-        الجلسات المتوقعة
-      </label>
-      <input
-        type="number"
-        min="1"
-        value={planForm.sessions}
-        onChange={(e) =>
-          setPlanForm({
-            ...planForm,
-            sessions: Math.max(1, Number(e.target.value)),
-          })
-        }
-        className="w-full rounded-xl border border-slate-200 bg-slate-50/60 px-3 py-2 text-xs font-bold text-slate-800 outline-none transition focus:border-slate-400 focus:bg-white text-center"
-      />
-    </div>
-
-    <div className="space-y-1">
-      <label className="text-xs font-bold text-slate-700 block">
-        حالة التنفيذ
-      </label>
-      <select
-        value={planForm.status}
-        onChange={(e) =>
-          setPlanForm({ ...planForm, status: e.target.value })
-        }
-        className={`w-full rounded-xl border px-3 py-2 text-xs font-bold outline-none transition ${
-          planForm.status === "تم"
-            ? "bg-emerald-50 text-emerald-800 border-emerald-300"
-            : planForm.status === "نعمل عليه"
-            ? "bg-sky-50 text-sky-800 border-sky-300"
-            : "bg-amber-50 text-amber-800 border-amber-300"
-        }`}
-      >
-        <option value="لم نصل">لم نصل (في الخطة)</option>
-        <option value="نعمل عليه">نعمل عليه (جاري العمل)</option>
-        <option value="تم">تم العلاج (مكتمل)</option>
-      </select>
-    </div>
-  </div>
-
-  {/* ── Notes Fields (General & Specialized) ── */}
-  <div className="space-y-2.5">
-    <div>
-      <label className="text-[11px] font-bold text-slate-600 block mb-1">
-        ملاحظات عامة للإجراء (notes)
-      </label>
-      <textarea
-        rows={2}
-        value={planForm.notes}
-        onChange={(e) =>
-          setPlanForm({ ...planForm, notes: e.target.value })
-        }
-        placeholder="المواد المستخدمة، تاريخ الجلسة القادمة، ملاحظات..."
-        className="w-full rounded-xl border border-slate-200 bg-slate-50/50 p-2.5 text-xs leading-relaxed text-slate-800 placeholder:text-slate-400 outline-none transition resize-none focus:border-slate-400 focus:bg-white"
-      />
-    </div>
-
-    <div>
-      <label className="text-[11px] font-bold text-purple-700 flex items-center gap-1.5 mb-1">
-        <span className="h-1.5 w-1.5 rounded-full bg-purple-500" />
-        توصيات خاصة ومستقلة (notesSpi)
-      </label>
-      <textarea
-        rows={2}
-        value={planForm.notesSpi}
-        onChange={(e) =>
-          setPlanForm({ ...planForm, notesSpi: e.target.value })
-        }
-        placeholder="توصيات الطبيب المستقلة، قياسات القنوات، قياسات الطربوش..."
-        className="w-full rounded-xl border border-purple-200/80 bg-purple-50/30 p-2.5 text-xs leading-relaxed text-slate-800 placeholder:text-purple-300 outline-none transition resize-none focus:border-purple-400 focus:bg-white"
-      />
-    </div>
-  </div>
-
-  {/* ── Action Buttons ── */}
-  <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
-    <button
-      type="button"
-      onClick={() => setShowPlanModal(false)}
-      className="rounded-full border border-slate-200 bg-white px-5 py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-100 transition shadow-2xs"
-    >
-      إلغاء
-    </button>
-
-    <button
-      type="submit"
-      disabled={loadingAction}
-      className="flex-1 rounded-full bg-slate-900 hover:bg-slate-800 py-2.5 text-xs font-bold text-white shadow-sm transition active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2"
-    >
-      {loadingAction ? (
-        <RefreshCw size={13} className="animate-spin" />
-      ) : (
-        <Check size={14} />
-      )}
-      <span>
-        {planForm.targetTooth && planForm.targetTooth !== "عام"
-          ? "حفظ ومزامنة مع المخطط التشريحي"
-          : "حفظ الإجراء في الخطة"}
-      </span>
-    </button>
-  </div>
-</motion.form>
+        {/* ── Header ── */}
+        <div className="flex items-center justify-between border-b border-slate-100 pb-4 shrink-0">
+          <div className="flex items-center gap-3">
+            <span
+              className="flex h-10 w-10 items-center justify-center rounded-2xl text-white shadow-xs"
+              style={{ background: SIGNATURE_GRADIENT }}
+            >
+              <ClipboardList size={18} />
+            </span>
+            <div>
+              <h4 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
+                {editingPlanIndex !== null
+                  ? "تعديل إجراء في الخطة العلاجية"
+                  : "إضافة إجراء جديد للخطة العلاجية"}
+              </h4>
+              <span className="text-xs font-semibold text-slate-400 block mt-0.5">
+                DocPoint Treatment Planner
+              </span>
+            </div>
           </div>
-        )}
-      </AnimatePresence>
+
+          <button
+            type="button"
+            onClick={() => setShowPlanModal(false)}
+            className="rounded-full p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700 transition active:scale-95"
+          >
+            <X size={18} />
+          </button>
+        </div>
+
+        {/* ── Scrollable Body ── */}
+        <div className="flex-1 overflow-y-auto py-4 space-y-5 pr-1 pl-1">
+          {/* Procedure Name & Smart Presets */}
+          <div className="space-y-2">
+            <label className="text-xs font-black text-slate-800 flex items-center justify-between">
+              <span>
+                اسم الإجراء الطبي <span className="text-rose-500">*</span>
+              </span>
+              <span className="text-[11px] font-normal text-slate-400">
+                اختر من المقترحات أو اكتب يدوياً
+              </span>
+            </label>
+
+            <input
+              required
+              value={planForm.procedureName}
+              onChange={(e) =>
+                setPlanForm({ ...planForm, procedureName: e.target.value })
+              }
+              placeholder="مثال: حشو عصب وإعادة بناء السن..."
+              className="w-full rounded-2xl border border-slate-200 bg-slate-50/70 px-4 py-3 text-sm font-bold text-slate-800 placeholder:text-slate-400 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-2 focus:ring-sky-100"
+            />
+
+            {/* Quick Presets Pills */}
+            <div className="flex flex-wrap gap-1.5 pt-1">
+              {PROCEDURE_PRESETS.map((preset, pIdx) => {
+                const isSelected = planForm.procedureName === preset;
+                return (
+                  <button
+                    key={pIdx}
+                    type="button"
+                    onClick={() =>
+                      setPlanForm({ ...planForm, procedureName: preset })
+                    }
+                    className={`rounded-xl border px-3 py-1.5 text-xs font-bold transition ${
+                      isSelected
+                        ? "bg-slate-900 text-white border-slate-900 shadow-2xs"
+                        : "bg-slate-50 text-slate-600 border-slate-200/80 hover:bg-slate-100 hover:text-slate-900"
+                    }`}
+                  >
+                    + {preset}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Target Tooth & Sessions & Status Row */}
+          <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5">
+            {/* Target Tooth Selection Card */}
+            <div className="md:col-span-6 rounded-2xl border border-slate-200/70 bg-slate-50/50 p-3.5 space-y-2">
+              <div className="flex items-center justify-between">
+                <label className="text-xs font-black text-slate-800">
+                  السن المستهدف (FDI Dentition)
+                </label>
+                {planForm.targetTooth && planForm.targetTooth !== "عام" && (
+                  <span className="text-[11px] font-black text-sky-700 bg-sky-50 border border-sky-200/60 px-2 py-0.5 rounded-full">
+                    {TOOTH_SHORT_NAMES[planForm.targetTooth] ||
+                      `سن #${planForm.targetTooth}`}
+                  </span>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <select
+                  value={planForm.targetTooth}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    const teethArr = val !== "عام" ? [Number(val)] : [];
+                    setPlanForm({
+                      ...planForm,
+                      targetTooth: val,
+                      targetTeeth: teethArr,
+                    });
+                  }}
+                  className="w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-xs font-bold text-slate-800 outline-none transition focus:border-sky-500"
+                >
+                  <option value="عام">إجراء عام (بدون سن محدد)</option>
+                  {Object.keys(FDI_TEETH_NAMES).map((num) => (
+                    <option key={num} value={num}>
+                      #{num} — {FDI_TEETH_NAMES[num]}
+                    </option>
+                  ))}
+                </select>
+
+                {planForm.targetTooth && planForm.targetTooth !== "عام" && (
+                  <div className="flex h-11 w-10 shrink-0 items-center justify-center rounded-xl border border-slate-200/80 bg-white p-1 shadow-2xs">
+                    <AnatomicalTooth
+                      toothNumber={planForm.targetTooth}
+                      status={planForm.status}
+                      size="xs"
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Sessions */}
+            <div className="md:col-span-3 rounded-2xl border border-slate-200/70 bg-slate-50/50 p-3.5 space-y-2">
+              <label className="text-xs font-black text-slate-800 block">
+                الجلسات المتوقعة
+              </label>
+              <input
+                type="number"
+                min="1"
+                value={planForm.sessions}
+                onChange={(e) =>
+                  setPlanForm({
+                    ...planForm,
+                    sessions: Math.max(1, Number(e.target.value)),
+                  })
+                }
+                className="w-full rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-xs font-bold text-slate-800 outline-none transition focus:border-sky-500 text-center"
+              />
+            </div>
+
+            {/* Execution Status */}
+            <div className="md:col-span-3 rounded-2xl border border-slate-200/70 bg-slate-50/50 p-3.5 space-y-2">
+              <label className="text-xs font-black text-slate-800 block">
+                حالة التنفيذ
+              </label>
+              <select
+                value={planForm.status}
+                onChange={(e) =>
+                  setPlanForm({ ...planForm, status: e.target.value })
+                }
+                className={`w-full rounded-xl border px-3 py-2.5 text-xs font-black outline-none transition ${
+                  planForm.status === "تم"
+                    ? "bg-emerald-50 text-emerald-800 border-emerald-300"
+                    : planForm.status === "نعمل عليه"
+                    ? "bg-sky-50 text-sky-800 border-sky-300"
+                    : "bg-amber-50 text-amber-800 border-amber-300"
+                }`}
+              >
+                <option value="لم نصل">لم نصل (في الخطة)</option>
+                <option value="نعمل عليه">نعمل عليه (جاري العمل)</option>
+                <option value="تم">تم العلاج (مكتمل)</option>
+              </select>
+            </div>
+          </div>
+
+          {/* ── Wide Expanded Textareas (Two-Column Grid with Manual Resize) ── */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4 pt-1">
+            {/* ملاحظات عامة للإجراء */}
+            <div className="rounded-3xl border border-slate-200/80 bg-white p-4 space-y-2 shadow-2xs flex flex-col">
+              <div className="flex items-center justify-between">
+                <label className="flex items-center gap-1.5 text-xs font-black text-slate-800">
+                  <FileText size={15} className="text-sky-600" />
+                  <span>ملاحظات عامة للإجراء (notes)</span>
+                </label>
+                <span className="text-[10px] font-bold text-slate-400">
+                  قابلة للتوسيع ↕
+                </span>
+              </div>
+              <textarea
+                rows={6}
+                value={planForm.notes || ""}
+                onChange={(e) =>
+                  setPlanForm({ ...planForm, notes: e.target.value })
+                }
+                placeholder="المواد المستخدمة، تاريخ الجلسة القادمة، تفاصيل التحضير، أي ملاحظات أخرى..."
+                className="w-full min-h-[140px] resize-y rounded-2xl border border-slate-200 bg-slate-50/70 p-3.5 text-sm leading-relaxed text-slate-800 placeholder:text-slate-400 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-2 focus:ring-sky-100"
+              />
+            </div>
+
+            {/* توصيات خاصة ومستقلة */}
+            <div className="rounded-3xl border border-purple-200/80 bg-white p-4 space-y-2 shadow-2xs flex flex-col">
+              <div className="flex items-center justify-between">
+                <label className="flex items-center gap-1.5 text-xs font-black text-purple-700">
+                  <span className="h-2 w-2 rounded-full bg-purple-500" />
+                  <span>توصيات خاصة ومستقلة (notesSpi)</span>
+                </label>
+                <span className="text-[10px] font-bold text-purple-400">
+                  قابلة للتوسيع ↕
+                </span>
+              </div>
+              <textarea
+                rows={6}
+                value={planForm.notesSpi || ""}
+                onChange={(e) =>
+                  setPlanForm({ ...planForm, notesSpi: e.target.value })
+                }
+                placeholder="توصيات الطبيب المستقلة، قياسات القنوات، مواصفات المعمل، قياسات الطربوش..."
+                className="w-full min-h-[140px] resize-y rounded-2xl border border-purple-200/90 bg-purple-50/40 p-3.5 text-sm leading-relaxed text-slate-800 placeholder:text-purple-300 outline-none transition focus:border-purple-400 focus:bg-white focus:ring-2 focus:ring-purple-100"
+              />
+            </div>
+          </div>
+        </div>
+
+        {/* ── Action Buttons ── */}
+        <div className="flex items-center gap-3 pt-4 border-t border-slate-100 shrink-0">
+          <button
+            type="button"
+            onClick={() => setShowPlanModal(false)}
+            className="rounded-2xl border border-slate-200 bg-white px-6 py-2.5 text-xs font-black text-slate-700 hover:bg-slate-100 transition shadow-2xs"
+          >
+            إلغاء
+          </button>
+
+          <button
+            type="submit"
+            disabled={loadingAction}
+            className="flex-1 rounded-2xl bg-slate-900 hover:bg-slate-800 py-3 text-xs font-black text-white shadow-sm transition active:scale-95 disabled:opacity-50 flex items-center justify-center gap-2"
+          >
+            {loadingAction ? (
+              <RefreshCw size={14} className="animate-spin" />
+            ) : (
+              <Check size={16} />
+            )}
+            <span>
+              {planForm.targetTooth && planForm.targetTooth !== "عام"
+                ? "حفظ ومزامنة مع المخطط التشريحي"
+                : "حفظ الإجراء في الخطة"}
+            </span>
+          </button>
+        </div>
+      </motion.form>
+    </div>
+  )}
+</AnimatePresence>
 
       {/* ── MODAL / DRAWER: TOOTH INSPECTOR (FDI DENTAL CHART) ── */}
       <AnimatePresence>

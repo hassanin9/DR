@@ -37,6 +37,16 @@ import {
 } from "lucide-react";
 import { api } from "../../api";
 import { playSuccessSound } from "../../utils/audio";
+import {
+  cairoAddCalendarDays,
+  cairoCalendarParts,
+  cairoCalendarWeekday,
+  cairoDateFormatter,
+  cairoDateKey,
+  cairoDateTimePayload,
+  cairoParts,
+  cairoTimeFormatter,
+} from "../../utils/appointmentTime";
 
 /* ─── Signature Medical Blue Gradient ─── */
 const SIGNATURE_GRADIENT =
@@ -73,15 +83,7 @@ const EGYPTIAN_NATIONAL_ID_REGEX = /^[23]\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01
 const EGYPTIAN_PHONE_REGEX = /^(?:\+20|0020|20)?0?1[0125]\d{8}$/;
 
 /* ─── Date & Time Helpers ─── */
-const formatDateKey = (year, month, day) => {
-  const m = String(month + 1).padStart(2, "0");
-  const d = String(day).padStart(2, "0");
-  return `${year}-${m}-${d}`;
-};
-
-const toLocalDateOnly = (date = new Date()) => {
-  return formatDateKey(date.getFullYear(), date.getMonth(), date.getDate());
-};
+const toLocalDateOnly = (date = new Date()) => cairoDateKey(date);
 
 const formatTime12 = (timeStr) => {
   if (!timeStr) return "";
@@ -380,42 +382,18 @@ export default function Booking() {
 
   /* ─── Saturday-to-Friday Active Weekly Cycle Calculator ─── */
   const weeklyCycle = useMemo(() => {
-    const todayObj = new Date();
-    const todayKeyStr = formatDateKey(
-      todayObj.getFullYear(),
-      todayObj.getMonth(),
-      todayObj.getDate(),
-    );
-
-    const dayOfWeek = todayObj.getDay(); // 0=Sun, 1=Mon, ..., 6=Sat
+    const todayKeyStr = todayKey;
+    const dayOfWeek = cairoCalendarWeekday(todayKeyStr);
     const diffToSaturday = (dayOfWeek + 1) % 7;
-
-    const saturday = new Date(todayObj);
-    saturday.setDate(todayObj.getDate() - diffToSaturday);
-    saturday.setHours(0, 0, 0, 0);
-
-    const friday = new Date(saturday);
-    friday.setDate(saturday.getDate() + 6);
-    const fridayKeyStr = formatDateKey(
-      friday.getFullYear(),
-      friday.getMonth(),
-      friday.getDate(),
-    );
-    const saturdayKeyStr = formatDateKey(
-      saturday.getFullYear(),
-      saturday.getMonth(),
-      saturday.getDate(),
-    );
-
+    const saturdayKeyStr = cairoAddCalendarDays(todayKeyStr, -diffToSaturday);
+    const fridayKeyStr = cairoAddCalendarDays(saturdayKeyStr, 6);
     const workDays = activeClinic.workDays || [0, 1, 2, 3, 4, 6];
-
     const days = [];
-    for (let i = 0; i < 7; i++) {
-      const d = new Date(saturday);
-      d.setDate(saturday.getDate() + i);
-      const dateStr = formatDateKey(d.getFullYear(), d.getMonth(), d.getDate());
-      const dOfWeek = d.getDay();
 
+    for (let i = 0; i < 7; i++) {
+      const dateStr = cairoAddCalendarDays(saturdayKeyStr, i);
+      const dateParts = cairoCalendarParts(dateStr);
+      const dOfWeek = cairoCalendarWeekday(dateStr);
       const isPast = dateStr < todayKeyStr;
       const isToday = dateStr === todayKeyStr;
       const isFutureLocked = dateStr > fridayKeyStr;
@@ -424,13 +402,7 @@ export default function Booking() {
 
       const apptCount = appointments.filter((a) => {
         if (a.status === "ملغي") return false;
-        const apptDate = new Date(a.appointmentAt);
-        const apptDateStr = formatDateKey(
-          apptDate.getFullYear(),
-          apptDate.getMonth(),
-          apptDate.getDate(),
-        );
-        if (apptDateStr !== dateStr) return false;
+        if (cairoDateKey(a.appointmentAt) !== dateStr) return false;
         if (selectedClinicId) {
           const cId =
             a.clinic?._id ||
@@ -443,11 +415,10 @@ export default function Booking() {
       }).length;
 
       const dayObj = DAYS_OF_WEEK.find((w) => w.id === dOfWeek);
-
       days.push({
         dateStr,
-        dayNum: d.getDate(),
-        monthName: ARABIC_MONTHS[d.getMonth()],
+        dayNum: dateParts.day,
+        monthName: ARABIC_MONTHS[dateParts.month - 1],
         dayLabel: dayObj?.label || "",
         dayShort: dayObj?.short || "",
         dayOfWeek: dOfWeek,
@@ -465,8 +436,6 @@ export default function Booking() {
       saturdayKeyStr,
       fridayKeyStr,
       todayKeyStr,
-      saturdayDate: saturday,
-      fridayDate: friday,
       days,
     };
   }, [todayKey, activeClinic, bookingDate, appointments, selectedClinicId]);
@@ -500,8 +469,7 @@ export default function Booking() {
     const isPast = bookingDate < todayKey;
     const isToday = bookingDate === todayKey;
 
-    const dateObj = new Date(bookingDate + "T00:00:00");
-    const dayOfWeek = dateObj.getDay();
+    const dayOfWeek = cairoCalendarWeekday(bookingDate);
 
     const workDays = activeClinic.workDays || [0, 1, 2, 3, 4, 6];
     const isOff = !workDays.includes(dayOfWeek);
@@ -530,11 +498,7 @@ export default function Booking() {
     const dateAppts = appointments.filter((appt) => {
       if (appt.status === "ملغي") return false;
       const d = new Date(appt.appointmentAt);
-      const apptDateStr = formatDateKey(
-        d.getFullYear(),
-        d.getMonth(),
-        d.getDate(),
-      );
+      const apptDateStr = cairoDateKey(d);
       if (apptDateStr !== bookingDate) return false;
 
       const apptClinicId =
@@ -552,9 +516,9 @@ export default function Booking() {
       return true;
     });
 
-    const now = new Date();
-    const currentHour = now.getHours();
-    const currentMin = now.getMinutes();
+    const nowParts = cairoParts(new Date());
+    const currentHour = nowParts.hour;
+    const currentMin = nowParts.minute;
 
     const subSlotInterval = Math.floor(60 / casesPerHour);
     const blocks = [];
@@ -564,7 +528,7 @@ export default function Booking() {
       const windowEndStr = `${String(h + 1).padStart(2, "0")}:00`;
 
       const apptsInHour = dateAppts.filter((appt) => {
-        const apptHour = new Date(appt.appointmentAt).getHours();
+        const apptHour = cairoParts(appt.appointmentAt).hour;
         return apptHour === h;
       });
 
@@ -583,7 +547,7 @@ export default function Booking() {
         ).padStart(2, "0")}`;
 
         const conflictAppt = apptsInHour.find((appt) => {
-          const m = new Date(appt.appointmentAt).getMinutes();
+          const m = cairoParts(appt.appointmentAt).minute;
           return m >= startMins && m < endMins;
         });
 
@@ -674,7 +638,7 @@ export default function Booking() {
       return;
     }
 
-    const fullIsoDateTime = `${bookingDate}T${selectedTimeSlot}:00`;
+    const appointmentTime = cairoDateTimePayload(bookingDate, selectedTimeSlot);
 
     setSubmittingBooking(true);
     try {
@@ -683,7 +647,7 @@ export default function Booking() {
         phone: authenticatedPatient.phone,
         clinicId:
           selectedClinicId || authenticatedPatient.clinic?._id || undefined,
-        appointmentAt: fullIsoDateTime,
+        ...appointmentTime,
         notes: bookingNotes.trim(),
       };
 
@@ -731,14 +695,14 @@ export default function Booking() {
       return;
     }
 
-    const fullIsoDateTime = `${bookingDate}T${selectedTimeSlot}:00`;
+    const appointmentTime = cairoDateTimePayload(bookingDate, selectedTimeSlot);
 
     setSubmittingBooking(true);
     try {
       await api(`/appointments/${activeBooking._id}/reschedule`, {
         method: "PUT",
         body: JSON.stringify({
-          appointmentAt: fullIsoDateTime,
+          ...appointmentTime,
           clinicId: selectedClinicId || activeBooking.clinic?._id,
         }),
       });
@@ -1602,21 +1566,14 @@ export default function Booking() {
                         <p className="text-sm font-black text-sky-800 flex items-center gap-1.5">
                           <Clock size={15} className="text-sky-600 shrink-0" />
                           <span>
-                            {new Date(
-                              activeBooking.appointmentAt,
-                            ).toLocaleDateString("ar-EG", {
+                            {cairoDateFormatter(activeBooking.appointmentAt, {
                               weekday: "long",
                               day: "numeric",
                               month: "long",
                               year: "numeric",
                             })}{" "}
                             — (
-                            {new Date(
-                              activeBooking.appointmentAt,
-                            ).toLocaleTimeString("ar-EG", {
-                              hour: "2-digit",
-                              minute: "2-digit",
-                            })}
+                            {cairoTimeFormatter(activeBooking.appointmentAt)}
                             )
                           </span>
                         </p>
@@ -2089,13 +2046,10 @@ export default function Booking() {
                 <p className="mt-1 text-xs text-slate-600 leading-relaxed">
                   سيتم إلغاء موعدك المحدد بتاريخ{" "}
                   <b className="text-slate-900">
-                    {new Date(activeBooking.appointmentAt).toLocaleString(
-                      "ar-EG",
-                      {
-                        dateStyle: "medium",
-                        timeStyle: "short",
-                      },
-                    )}
+                    {cairoDateFormatter(activeBooking.appointmentAt, {
+                      dateStyle: "medium",
+                      timeStyle: "short",
+                    })}
                   </b>{" "}
                   وإتاحة الموعد فوراً للمرضى الآخرين بمنظومة DocPoint.
                 </p>

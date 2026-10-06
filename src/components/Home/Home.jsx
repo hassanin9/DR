@@ -24,6 +24,7 @@ import {
 } from 'lucide-react';
 import { AuthContext } from '../../AuthProvider';
 import { api } from '../../api';
+import { cairoDateFormatter, cairoDateKey, cairoStartOfDay } from '../../utils/appointmentTime';
 
 // Skeleton Loader Component
 function SkeletonCard() {
@@ -185,8 +186,7 @@ function QuickAction({ title, subtitle, icon: Icon, link, onClick, gradient = fa
 function AppointmentRow({ appointment }) {
   const navigate = useNavigate();
   const appointmentDate = new Date(appointment.appointmentAt);
-  const isToday =
-    appointmentDate.toDateString() === new Date().toDateString();
+  const isToday = cairoDateKey(appointmentDate) === cairoDateKey(new Date());
 
   const handlePatientClick = () => {
     if (appointment.patient?._id) {
@@ -230,12 +230,12 @@ function AppointmentRow({ appointment }) {
         </button>
         <p className="text-xs text-slate-500 mt-1">
           <span className="font-semibold text-sky-700">
-            {appointmentDate.toLocaleDateString('ar-EG', { weekday: 'long' })}
+            {cairoDateFormatter(appointmentDate, { weekday: 'long' })}
           </span>
           {' · '}
-          {appointmentDate.toLocaleString('ar-EG', {
+          {cairoDateFormatter(appointmentDate, {
             dateStyle: 'medium',
-            timeStyle: 'short'
+            timeStyle: 'short',
           })}
         </p>
         {appointment.notes && (
@@ -297,8 +297,8 @@ export default function Home() {
       setLoading(true);
       try {
         const now = new Date();
-        const startOfDay = new Date(now.setHours(0, 0, 0, 0));
-        const endOfDay = new Date(now.setHours(23, 59, 59, 999));
+        const todayKey = cairoDateKey(now);
+        const startOfDay = cairoStartOfDay(now);
         const weekFromNow = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
 
         // Fetch all data in parallel
@@ -316,8 +316,7 @@ export default function Home() {
 
         // Calculate metrics
         const todayAppointments = allAppointments.filter((apt) => {
-          const aptDate = new Date(apt.appointmentAt);
-          return aptDate >= startOfDay && aptDate <= endOfDay;
+          return cairoDateKey(apt.appointmentAt) === todayKey;
         });
 
         setDashboardData({

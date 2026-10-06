@@ -36,6 +36,17 @@ import {
 } from "lucide-react";
 import { api } from "../../api";
 import { playSuccessSound } from "../../utils/audio";
+import {
+  cairoAddCalendarDays,
+  cairoCalendarParts,
+  cairoCalendarWeekday,
+  cairoDateFormatter,
+  cairoDateKey,
+  cairoDateTimePayload,
+  cairoDateTimeToDate,
+  cairoParts,
+  cairoTimeFormatter,
+} from "../../utils/appointmentTime";
 
 /* ─── Signature Medical Blue Gradient ─── */
 const SIGNATURE_GRADIENT =
@@ -75,15 +86,7 @@ const ARABIC_MONTHS = [
 ];
 
 /* ─── Date Helpers ─── */
-const formatDateKey = (year, month, day) => {
-  const m = String(month + 1).padStart(2, "0");
-  const d = String(day).padStart(2, "0");
-  return `${year}-${m}-${d}`;
-};
-
-const toLocalDateOnly = (date = new Date()) => {
-  return formatDateKey(date.getFullYear(), date.getMonth(), date.getDate());
-};
+const toLocalDateOnly = (date = new Date()) => cairoDateKey(date);
 
 const formatTime12 = (timeStr) => {
   if (!timeStr) return "";
@@ -341,7 +344,7 @@ export default function Appointments() {
       const todayBooked = appointments.filter((a) => {
         if (a.status === "ملغي") return false;
         const d = new Date(a.appointmentAt);
-        const dStr = formatDateKey(d.getFullYear(), d.getMonth(), d.getDate());
+        const dStr = cairoDateKey(d);
         if (dStr !== todayKey) return false;
         const cId =
           a.clinic?._id ||
@@ -374,19 +377,12 @@ export default function Appointments() {
   }, [selectedPatient]);
 
   const getNextAvailableWorkingDate = (fromIsoDate, workDays) => {
-    const d = new Date(fromIsoDate + "T00:00:00");
     for (let i = 0; i <= 7; i++) {
-      const next = new Date(d);
-      next.setDate(next.getDate() + i);
-      const nextKey = formatDateKey(
-        next.getFullYear(),
-        next.getMonth(),
-        next.getDate(),
-      );
+      const nextKey = cairoAddCalendarDays(fromIsoDate, i);
       if (
         nextKey >= todayKey &&
         nextKey <= (weeklyCycle?.activeFridayKeyStr || todayKey) &&
-        workDays.includes(next.getDay())
+        workDays.includes(cairoCalendarWeekday(nextKey))
       ) {
         return nextKey;
       }
@@ -412,8 +408,7 @@ export default function Appointments() {
       };
     }
 
-    const dateObj = new Date(bookingDate + "T00:00:00");
-    const dayOfWeek = dateObj.getDay();
+    const dayOfWeek = cairoCalendarWeekday(bookingDate);
 
     const workDays = activeFormClinic.workDays || [0, 1, 2, 3, 4, 6];
     const isOff = !workDays.includes(dayOfWeek);
@@ -443,11 +438,7 @@ export default function Appointments() {
     const dateAppts = appointments.filter((appt) => {
       if (appt.status === "ملغي") return false;
       const d = new Date(appt.appointmentAt);
-      const apptDateStr = formatDateKey(
-        d.getFullYear(),
-        d.getMonth(),
-        d.getDate(),
-      );
+      const apptDateStr = cairoDateKey(d);
       if (apptDateStr !== bookingDate) return false;
 
       const apptClinicId =
@@ -475,7 +466,7 @@ export default function Appointments() {
       const windowEndStr = `${String(h + 1).padStart(2, "0")}:00`;
 
       const apptsInHour = dateAppts.filter((appt) => {
-        const apptHour = new Date(appt.appointmentAt).getHours();
+        const apptHour = cairoParts(appt.appointmentAt).hour;
         return apptHour === h;
       });
 
@@ -493,14 +484,14 @@ export default function Appointments() {
         ).padStart(2, "0")}`;
 
         const conflictAppt = apptsInHour.find((appt) => {
-          const m = new Date(appt.appointmentAt).getMinutes();
+          const m = cairoParts(appt.appointmentAt).minute;
           return m >= startMins && m < endMins;
         });
 
         let isTimePast = false;
         if (bookingDate === todayKey) {
           const now = new Date();
-          const slotDateTime = new Date(`${bookingDate}T${slotStart}:00`);
+          const slotDateTime = cairoDateTimeToDate(bookingDate, `${slotStart}:00`);
           if (slotDateTime <= now) {
             isTimePast = true;
           }
@@ -601,57 +592,27 @@ export default function Appointments() {
       const pId = appt.patient?._id || appt.patient;
       if (String(pId) !== String(selectedPatient._id)) return false;
       const apptD = new Date(appt.appointmentAt);
-      const apptDateStr = formatDateKey(
-        apptD.getFullYear(),
-        apptD.getMonth(),
-        apptD.getDate(),
-      );
+      const apptDateStr = cairoDateKey(apptD);
       return apptDateStr >= todayKey;
     });
   }, [selectedPatient, appointments, todayKey]);
 
   const weeklyCycle = useMemo(() => {
-    const todayObj = new Date();
-    const todayKeyStr = formatDateKey(
-      todayObj.getFullYear(),
-      todayObj.getMonth(),
-      todayObj.getDate(),
-    );
-    const dayOfWeek = todayObj.getDay();
+    const todayKeyStr = todayKey;
+    const dayOfWeek = cairoCalendarWeekday(todayKeyStr);
     const diffToSaturday = (dayOfWeek + 1) % 7;
-
-    const activeSaturday = new Date(todayObj);
-    activeSaturday.setDate(todayObj.getDate() - diffToSaturday);
-    activeSaturday.setHours(0, 0, 0, 0);
-
-    const activeFriday = new Date(activeSaturday);
-    activeFriday.setDate(activeSaturday.getDate() + 6);
-
-    const activeSaturdayKeyStr = formatDateKey(
-      activeSaturday.getFullYear(),
-      activeSaturday.getMonth(),
-      activeSaturday.getDate(),
-    );
-    const activeFridayKeyStr = formatDateKey(
-      activeFriday.getFullYear(),
-      activeFriday.getMonth(),
-      activeFriday.getDate(),
-    );
-
-    const targetSaturday = new Date(activeSaturday);
-    targetSaturday.setDate(activeSaturday.getDate() + weekOffset * 7);
-
-    const targetFriday = new Date(targetSaturday);
-    targetFriday.setDate(targetSaturday.getDate() + 6);
+    const activeSaturdayKeyStr = cairoAddCalendarDays(todayKeyStr, -diffToSaturday);
+    const activeFridayKeyStr = cairoAddCalendarDays(activeSaturdayKeyStr, 6);
+    const targetSaturdayKeyStr = cairoAddCalendarDays(activeSaturdayKeyStr, weekOffset * 7);
+    const targetFridayKeyStr = cairoAddCalendarDays(targetSaturdayKeyStr, 6);
 
     const workDays = activeFormClinic.workDays || [0, 1, 2, 3, 4, 6];
     const days = [];
 
     for (let i = 0; i < 7; i++) {
-      const d = new Date(targetSaturday);
-      d.setDate(targetSaturday.getDate() + i);
-      const dateStr = formatDateKey(d.getFullYear(), d.getMonth(), d.getDate());
-      const dOfWeek = d.getDay();
+      const dateStr = cairoAddCalendarDays(targetSaturdayKeyStr, i);
+      const dateParts = cairoCalendarParts(dateStr);
+      const dOfWeek = cairoCalendarWeekday(dateStr);
 
       const isPast = dateStr < todayKeyStr;
       const isToday = dateStr === todayKeyStr;
@@ -661,12 +622,7 @@ export default function Appointments() {
 
       const appointmentsCount = appointments.filter((a) => {
         if (a.status === "ملغي") return false;
-        const apptD = new Date(a.appointmentAt);
-        const apptDateStr = formatDateKey(
-          apptD.getFullYear(),
-          apptD.getMonth(),
-          apptD.getDate(),
-        );
+        const apptDateStr = cairoDateKey(a.appointmentAt);
         if (apptDateStr !== dateStr) return false;
         if (selectedFormClinicId) {
           const cId =
@@ -681,8 +637,8 @@ export default function Appointments() {
 
       days.push({
         dateStr,
-        dayNum: d.getDate(),
-        monthName: ARABIC_MONTHS[d.getMonth()],
+        dayNum: dateParts.day,
+        monthName: ARABIC_MONTHS[dateParts.month - 1],
         dayShort: DAYS_OF_WEEK.find((w) => w.id === dOfWeek)?.short || "",
         dayOfWeek: dOfWeek,
         isPast,
@@ -695,14 +651,16 @@ export default function Appointments() {
       });
     }
 
-    const rangeLabel = `${targetSaturday.getDate()} ${ARABIC_MONTHS[targetSaturday.getMonth()]} - ${targetFriday.getDate()} ${ARABIC_MONTHS[targetFriday.getMonth()]} ${targetFriday.getFullYear()}`;
+    const saturdayParts = cairoCalendarParts(targetSaturdayKeyStr);
+    const fridayParts = cairoCalendarParts(targetFridayKeyStr);
+    const rangeLabel = `${saturdayParts.day} ${ARABIC_MONTHS[saturdayParts.month - 1]} - ${fridayParts.day} ${ARABIC_MONTHS[fridayParts.month - 1]} ${fridayParts.year}`;
 
     return {
       activeSaturdayKeyStr,
       activeFridayKeyStr,
       todayKeyStr,
-      targetSaturday,
-      targetFriday,
+      targetSaturday: cairoDateTimeToDate(targetSaturdayKeyStr),
+      targetFriday: cairoDateTimeToDate(targetFridayKeyStr),
       rangeLabel,
       isCurrentWeek: weekOffset === 0,
       days,
@@ -738,11 +696,7 @@ export default function Appointments() {
 
       if (agendaFilter === "selected-date") {
         const d = new Date(appt.appointmentAt);
-        const apptDateStr = formatDateKey(
-          d.getFullYear(),
-          d.getMonth(),
-          d.getDate(),
-        );
+        const apptDateStr = cairoDateKey(d);
         if (apptDateStr !== bookingDate) return false;
       }
 
@@ -797,14 +751,11 @@ export default function Appointments() {
 
     if (existingPatientBooking) {
       const apptDate = new Date(existingPatientBooking.appointmentAt);
-      const dateFormatted = apptDate.toLocaleDateString("ar-EG", {
+      const dateFormatted = cairoDateFormatter(apptDate, {
         day: "numeric",
         month: "short",
       });
-      const timeFormatted = apptDate.toLocaleTimeString("ar-EG", {
-        hour: "2-digit",
-        minute: "2-digit",
-      });
+      const timeFormatted = cairoTimeFormatter(apptDate);
       setFormErrorMessage(
         `عفواً، المريض مسجل له حجز نشط بالفعل بتاريخ ${dateFormatted} (${timeFormatted}). لا يمكن إضافة حجز جديد بنفس الوقت.`,
       );
@@ -833,7 +784,7 @@ export default function Appointments() {
       return;
     }
 
-    const fullIsoDateTime = `${bookingDate}T${selectedTimeSlot}:00`;
+    const appointmentTime = cairoDateTimePayload(bookingDate, selectedTimeSlot);
 
     setSubmitting(true);
     try {
@@ -842,7 +793,7 @@ export default function Appointments() {
         body: JSON.stringify({
           patientId: selectedPatient._id,
           clinicId: selectedFormClinicId || undefined,
-          appointmentAt: fullIsoDateTime,
+          ...appointmentTime,
           notes: notes.trim(),
           status: "مؤكد",
         }),
@@ -967,15 +918,12 @@ export default function Appointments() {
     }
 
     const dateObj = new Date(appt.appointmentAt);
-    const dateStr = dateObj.toLocaleDateString("ar-EG", {
+    const dateStr = cairoDateFormatter(dateObj, {
       weekday: "long",
       month: "short",
       day: "numeric",
     });
-    const timeStr = dateObj.toLocaleTimeString("ar-EG", {
-      hour: "2-digit",
-      minute: "2-digit",
-    });
+    const timeStr = cairoTimeFormatter(dateObj);
     const patientName = appt.patient?.fullName || "عزيزي المريض";
     const clinicName =
       appt.patient?.clinic?.name || appt.clinic?.name || "العيادة";
@@ -1504,22 +1452,13 @@ export default function Appointments() {
                           </p>
                           <p className="mt-0.5 text-[10px] text-rose-700">
                             بتاريخ:{" "}
-                            {new Date(
-                              existingPatientBooking.appointmentAt,
-                            ).toLocaleDateString("ar-EG", {
+                            {cairoDateFormatter(existingPatientBooking.appointmentAt, {
                               day: "numeric",
                               month: "short",
                               year: "numeric",
                             })}{" "}
                             الساعة{" "}
-                            {formatTime12(
-                              new Date(
-                                existingPatientBooking.appointmentAt,
-                              ).toLocaleTimeString("ar-EG", {
-                                hour: "2-digit",
-                                minute: "2-digit",
-                              }),
-                            )}
+                            {formatTime12(cairoTimeFormatter(existingPatientBooking.appointmentAt))}
                           </p>
                         </div>
                       </div>
@@ -1717,20 +1656,11 @@ export default function Appointments() {
                   <tbody className="divide-y divide-slate-100 font-bold">
                     {paginatedScheduleAppointments.map((appt, idx) => {
                       const apptDate = new Date(appt.appointmentAt);
-                      const timeFormatted = apptDate.toLocaleTimeString(
-                        "ar-EG",
-                        {
-                          hour: "2-digit",
-                          minute: "2-digit",
-                        },
-                      );
-                      const dateFormatted = apptDate.toLocaleDateString(
-                        "ar-EG",
-                        {
-                          day: "numeric",
-                          month: "short",
-                        },
-                      );
+                      const timeFormatted = cairoTimeFormatter(apptDate);
+                      const dateFormatted = cairoDateFormatter(apptDate, {
+                        day: "numeric",
+                        month: "short",
+                      });
 
                       const status = appt.status || "مؤكد";
                       const isConfirmed =
@@ -1985,292 +1915,307 @@ export default function Appointments() {
       </aside>
 
       {/* ════════════ ADMIN SCHEDULE CONFIG MODAL ════════════ */}
-      <AnimatePresence>
-        {showScheduleModal && (
-          <div
-            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-slate-950/60 backdrop-blur-md overflow-y-auto"
-            dir="rtl"
-          >
-            <motion.div
-              initial={{ opacity: 0 }}
-              animate={{ opacity: 1 }}
-              exit={{ opacity: 0 }}
-              onClick={() => !savingSchedule && setShowScheduleModal(false)}
-              className="fixed inset-0"
-            />
+     <AnimatePresence>
+  {showScheduleModal && (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/60 backdrop-blur-md overflow-y-auto"
+      dir="rtl"
+    >
+      <motion.div
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        onClick={() => !savingSchedule && setShowScheduleModal(false)}
+        className="fixed inset-0"
+      />
 
-            <motion.div
-              initial={{ opacity: 0, scale: 0.95, y: 16 }}
-              animate={{ opacity: 1, scale: 1, y: 0 }}
-              exit={{ opacity: 0, scale: 0.95, y: 16 }}
-              transition={{ type: "spring", damping: 26, stiffness: 320 }}
-              className="relative z-10 w-full max-w-xl overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-2xl backdrop-blur-xl my-6"
+      <motion.div
+        initial={{ opacity: 0, scale: 0.95, y: 16 }}
+        animate={{ opacity: 1, scale: 1, y: 0 }}
+        exit={{ opacity: 0, scale: 0.95, y: 16 }}
+        transition={{ type: "spring", damping: 26, stiffness: 320 }}
+        className="relative z-10 w-full max-w-4xl overflow-hidden rounded-[28px] sm:rounded-[36px] border border-white/80 bg-white/95 shadow-2xl shadow-slate-950/20 backdrop-blur-2xl my-6 flex flex-col max-h-[92vh]"
+      >
+        {/* ── Modal Header ── */}
+        <div className="flex items-center justify-between border-b border-slate-100 bg-gradient-to-r from-slate-50/90 via-sky-50/30 to-slate-50/90 px-6 py-4 sm:px-7 sm:py-5 shrink-0">
+          <div className="flex items-center gap-3">
+            <span
+              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white shadow-xs"
+              style={{ background: SIGNATURE_GRADIENT }}
             >
-              <div className="flex items-center justify-between border-b border-slate-100 bg-gradient-to-b from-slate-50 to-white px-5 py-4">
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white shadow-xs"
-                    style={{ background: SIGNATURE_GRADIENT }}
-                  >
-                    <Settings2 size={18} />
-                  </span>
-                  <div>
-                    <h2 className="text-sm font-black text-slate-900">
-                      إعدادات جدول وسعة الاستقبال
-                    </h2>
-                    <p className="text-[10px] text-slate-500">
-                      تحديد أوقات العمل الرسمية وسقف الحالات
-                    </p>
-                  </div>
-                </div>
+              <Settings2 size={20} />
+            </span>
+            <div>
+              <h2 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
+                إعدادات جدول وسعة الاستقبال
+              </h2>
+              <p className="text-xs font-semibold text-slate-400 mt-0.5">
+                تحديد مواعيد العمل الرسمية، ورديات الأطباء، وسقف الحالات في الساعة
+              </p>
+            </div>
+          </div>
 
-                <button
-                  type="button"
-                  onClick={() => setShowScheduleModal(false)}
-                  disabled={savingSchedule}
-                  className="flex h-8 w-8 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-400 hover:text-slate-700 transition active:scale-95"
-                  title="إغلاق"
+          <button
+            type="button"
+            onClick={() => setShowScheduleModal(false)}
+            disabled={savingSchedule}
+            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition active:scale-95 shadow-2xs disabled:opacity-40"
+            title="إغلاق"
+          >
+            <X size={16} />
+          </button>
+        </div>
+
+        {/* ── Notification Banner ── */}
+        <AnimatePresence>
+          {scheduleModalNotice && (
+            <motion.div
+              initial={{ opacity: 0, height: 0 }}
+              animate={{ opacity: 1, height: "auto" }}
+              exit={{ opacity: 0, height: 0 }}
+              className="px-6 pt-3 sm:px-7 shrink-0"
+            >
+              <div
+                className={`flex items-center gap-2 rounded-2xl p-3 text-xs font-black shadow-2xs ${
+                  scheduleModalNotice.includes("بنجاح")
+                    ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
+                    : "border border-rose-200 bg-rose-50 text-rose-800"
+                }`}
+              >
+                <Sparkles size={15} className="shrink-0" />
+                <span>{scheduleModalNotice}</span>
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
+
+        {/* ── Modal Form Body (Wide Two-Column Grid) ── */}
+        <form
+          onSubmit={handleSaveScheduleSettings}
+          className="flex-1 overflow-y-auto p-6 sm:p-7 space-y-5"
+        >
+          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+            {/* ════ Left Side (Column 1 - 6): Clinic & Days ════ */}
+            <div className="lg:col-span-6 space-y-4">
+              {/* Target Clinic Card */}
+              <div className="rounded-3xl border border-slate-200/80 bg-slate-50/60 p-4 sm:p-5 space-y-2 shadow-2xs">
+                <label className="flex items-center gap-1.5 text-xs font-black text-slate-800">
+                  <Building2 size={15} className="text-sky-600" />
+                  <span>العيادة المستهدفة بالجدول</span>
+                </label>
+                <select
+                  value={editingClinicId}
+                  onChange={(e) => handleModalClinicChange(e.target.value)}
+                  className="h-11 w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-xs font-black text-slate-800 outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-100 shadow-2xs"
                 >
-                  <X size={15} />
-                </button>
+                  {clinics.map((c) => (
+                    <option key={c._id} value={c._id}>
+                      {c.name} {c.specialty ? `— (${c.specialty})` : ""}
+                    </option>
+                  ))}
+                </select>
               </div>
 
-              <AnimatePresence>
-                {scheduleModalNotice && (
-                  <motion.div
-                    initial={{ opacity: 0, height: 0 }}
-                    animate={{ opacity: 1, height: "auto" }}
-                    exit={{ opacity: 0, height: 0 }}
-                    className="px-5 pt-3"
-                  >
-                    <div
-                      className={`flex items-center gap-1.5 rounded-xl p-2.5 text-xs font-bold ${
-                        scheduleModalNotice.includes("بنجاح")
-                          ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
-                          : "border border-rose-200 bg-rose-50 text-rose-800"
-                      }`}
-                    >
-                      <Sparkles size={14} className="shrink-0" />
-                      <span>{scheduleModalNotice}</span>
-                    </div>
-                  </motion.div>
-                )}
-              </AnimatePresence>
-
-              <form
-                onSubmit={handleSaveScheduleSettings}
-                className="p-5 space-y-4 max-h-[80vh] overflow-y-auto"
-              >
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 space-y-1.5">
+              {/* Working Days Card */}
+              <div className="rounded-3xl border border-slate-200/80 bg-slate-50/60 p-4 sm:p-5 space-y-3 shadow-2xs">
+                <div className="flex items-center justify-between">
                   <label className="flex items-center gap-1.5 text-xs font-black text-slate-800">
-                    <Building2 size={13} className="text-sky-600" />
-                    <span>العيادة المستهدفة</span>
+                    <Calendar size={15} className="text-sky-600" />
+                    <span>أيام الاستقبال المعتمدة</span>
                   </label>
-                  <select
-                    value={editingClinicId}
-                    onChange={(e) => handleModalClinicChange(e.target.value)}
-                    className="h-9 w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-black text-slate-800 outline-none transition focus:border-sky-500"
-                  >
-                    {clinics.map((c) => (
-                      <option key={c._id} value={c._id}>
-                        {c.name} {c.specialty ? `— (${c.specialty})` : ""}
-                      </option>
-                    ))}
-                  </select>
+                  <div className="flex items-center gap-2 text-[11px]">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setEditingWorkDays(DAYS_OF_WEEK.map((d) => d.id))
+                      }
+                      className="font-black text-sky-600 hover:underline"
+                    >
+                      طوال الأسبوع
+                    </button>
+                    <span className="text-slate-300">•</span>
+                    <button
+                      type="button"
+                      onClick={() => setEditingWorkDays([0, 1, 2, 3, 4, 6])}
+                      className="font-black text-slate-600 hover:underline"
+                    >
+                      السبت - الخميس
+                    </button>
+                  </div>
                 </div>
 
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 space-y-2.5">
-                  <div className="flex items-center justify-between">
-                    <label className="flex items-center gap-1.5 text-xs font-black text-slate-800">
-                      <Calendar size={13} className="text-sky-600" />
-                      <span>أيام الاستقبال</span>
-                    </label>
-                    <div className="flex items-center gap-1.5 text-[10px]">
+                <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5 pt-1">
+                  {DAYS_OF_WEEK.map((day) => {
+                    const isActive = editingWorkDays.includes(day.id);
+                    return (
                       <button
+                        key={day.id}
                         type="button"
-                        onClick={() =>
-                          setEditingWorkDays(DAYS_OF_WEEK.map((d) => d.id))
-                        }
-                        className="font-bold text-sky-600 hover:underline"
-                      >
-                        طوال الأسبوع
-                      </button>
-                      <span className="text-slate-300">•</span>
-                      <button
-                        type="button"
-                        onClick={() => setEditingWorkDays([0, 1, 2, 3, 4, 6])}
-                        className="font-bold text-slate-600 hover:underline"
-                      >
-                        السبت - الخميس
-                      </button>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5">
-                    {DAYS_OF_WEEK.map((day) => {
-                      const isActive = editingWorkDays.includes(day.id);
-                      return (
-                        <button
-                          key={day.id}
-                          type="button"
-                          onClick={() => {
-                            setEditingWorkDays((prev) =>
-                              isActive
-                                ? prev.filter((id) => id !== day.id)
-                                : [...prev, day.id],
-                            );
-                          }}
-                          className={`flex flex-col items-center justify-center py-2 rounded-xl border text-xs font-black transition-all active:scale-95 ${
+                        onClick={() => {
+                          setEditingWorkDays((prev) =>
                             isActive
-                              ? "border-sky-600 bg-sky-600 text-white shadow-xs"
-                              : "border-slate-200/80 bg-white text-slate-600 hover:border-slate-300"
+                              ? prev.filter((id) => id !== day.id)
+                              : [...prev, day.id]
+                          );
+                        }}
+                        className={`flex flex-col items-center justify-center py-2.5 rounded-2xl border text-xs font-black transition-all active:scale-95 ${
+                          isActive
+                            ? "border-sky-600 bg-sky-600 text-white shadow-xs"
+                            : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
+                        }`}
+                      >
+                        <span
+                          className={`text-[9px] font-bold ${
+                            isActive ? "text-sky-100" : "text-slate-400"
                           }`}
                         >
-                          <span
-                            className={`text-[8.5px] font-bold ${
-                              isActive ? "text-sky-100" : "text-slate-400"
-                            }`}
-                          >
-                            {day.short}
-                          </span>
-                          <span className="mt-0.5 text-[11px]">
-                            {day.label}
-                          </span>
-                        </button>
-                      );
-                    })}
+                          {day.short}
+                        </span>
+                        <span className="mt-0.5 text-xs">
+                          {day.label}
+                        </span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {/* ════ Right Side (Column 7 - 12): Hours & Capacity ════ */}
+            <div className="lg:col-span-6 space-y-4">
+              {/* Daily Shift Working Hours Card */}
+              <div className="rounded-3xl border border-slate-200/80 bg-slate-50/60 p-4 sm:p-5 space-y-3 shadow-2xs">
+                <label className="flex items-center gap-1.5 text-xs font-black text-slate-800">
+                  <Clock size={15} className="text-sky-600" />
+                  <span>ساعات العمل اليومية (الوردية)</span>
+                </label>
+
+                <div className="grid grid-cols-2 gap-3">
+                  <div>
+                    <span className="mb-1 block text-[11px] font-black text-slate-500">
+                      بداية الوردية
+                    </span>
+                    <select
+                      required
+                      value={editingShiftStart.split(":")[0]}
+                      onChange={(e) =>
+                        setEditingShiftStart(`${e.target.value}:00`)
+                      }
+                      className="h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-xs font-black text-slate-800 outline-none transition focus:border-sky-500 shadow-2xs"
+                    >
+                      {HOURS_OF_DAY.map((hour) => (
+                        <option key={hour} value={hour}>
+                          {formatShiftHour(`${hour}:00`)}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div>
+                    <span className="mb-1 block text-[11px] font-black text-slate-500">
+                      نهاية الوردية
+                    </span>
+                    <select
+                      required
+                      value={editingShiftEnd.split(":")[0]}
+                      onChange={(e) =>
+                        setEditingShiftEnd(`${e.target.value}:00`)
+                      }
+                      className="h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-xs font-black text-slate-800 outline-none transition focus:border-sky-500 shadow-2xs"
+                    >
+                      {HOURS_OF_DAY.map((hour) => (
+                        <option key={hour} value={hour}>
+                          {formatShiftHour(`${hour}:00`)}
+                        </option>
+                      ))}
+                    </select>
                   </div>
                 </div>
+              </div>
 
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 space-y-2">
-                  <label className="flex items-center gap-1 text-xs font-black text-slate-800">
-                    <Clock size={13} className="text-sky-600" />
-                    <span>ساعات العمل اليومية (12 ساعة)</span>
+              {/* Hourly Capacity Card */}
+              <div className="rounded-3xl border border-slate-200/80 bg-slate-50/60 p-4 sm:p-5 space-y-3 shadow-2xs">
+                <div className="flex items-center justify-between">
+                  <label className="flex items-center gap-1.5 text-xs font-black text-slate-800">
+                    <Users size={15} className="text-sky-600" />
+                    <span>سعة الحالات في الساعة</span>
                   </label>
-                  <div className="grid grid-cols-2 gap-2.5">
-                    <div>
-                      <span className="mb-0.5 block text-[10px] font-bold text-slate-500">
-                        بداية الوردية
-                      </span>
-                      <select
-                        required
-                        value={editingShiftStart.split(":")[0]}
-                        onChange={(e) =>
-                          setEditingShiftStart(`${e.target.value}:00`)
-                        }
-                        className="h-9 w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-black text-slate-800 outline-none transition focus:border-sky-500"
-                      >
-                        {HOURS_OF_DAY.map((hour) => (
-                          <option key={hour} value={hour}>
-                            {formatShiftHour(`${hour}:00`)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                    <div>
-                      <span className="mb-0.5 block text-[10px] font-bold text-slate-500">
-                        نهاية الوردية
-                      </span>
-                      <select
-                        required
-                        value={editingShiftEnd.split(":")[0]}
-                        onChange={(e) =>
-                          setEditingShiftEnd(`${e.target.value}:00`)
-                        }
-                        className="h-9 w-full rounded-xl border border-slate-200 bg-white px-2.5 text-xs font-black text-slate-800 outline-none transition focus:border-sky-500"
-                      >
-                        {HOURS_OF_DAY.map((hour) => (
-                          <option key={hour} value={hour}>
-                            {formatShiftHour(`${hour}:00`)}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
-                  </div>
+                  <span className="rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-black text-sky-800">
+                    ~ {Math.floor(60 / Math.max(1, editingCasesPerHour))} دقيقة / كشف
+                  </span>
                 </div>
 
-                <div className="rounded-xl border border-slate-200/80 bg-slate-50/50 p-3 space-y-2">
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <label className="flex items-center gap-1 text-xs font-black text-slate-800">
-                        <Users size={13} className="text-sky-600" />
-                        <span>سعة الحالات في الساعة</span>
-                      </label>
-                    </div>
-                    <span className="text-[10px] font-bold text-sky-800">
-                      ~ {Math.floor(60 / Math.max(1, editingCasesPerHour))}{" "}
-                      دقيقة لكل كشف
+                <div className="flex items-center gap-2 pt-1">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setEditingCasesPerHour((prev) => Math.max(1, prev - 1))
+                    }
+                    disabled={editingCasesPerHour <= 1}
+                    className="flex h-11 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-700 shadow-2xs hover:bg-slate-100 active:scale-95 disabled:opacity-40 transition"
+                  >
+                    <Minus size={16} />
+                  </button>
+
+                  <div className="flex h-11 flex-1 items-center justify-center rounded-2xl border border-slate-200 bg-white px-4 shadow-inner">
+                    <span className="text-lg font-black text-slate-900 font-mono">
+                      {editingCasesPerHour}
+                    </span>
+                    <span className="text-xs font-bold text-slate-500 mr-2">
+                      حالات لكل ساعة
                     </span>
                   </div>
 
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEditingCasesPerHour((prev) => Math.max(1, prev - 1))
-                      }
-                      disabled={editingCasesPerHour <= 1}
-                      className="flex h-9 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 shadow-2xs hover:bg-slate-100 active:scale-95 disabled:opacity-40"
-                    >
-                      <Minus size={14} />
-                    </button>
-
-                    <div className="flex h-9 flex-1 items-center justify-center rounded-xl border border-slate-200 bg-white px-3 shadow-inner">
-                      <span className="text-base font-black text-slate-900">
-                        {editingCasesPerHour}
-                      </span>
-                      <span className="text-[11px] font-bold text-slate-500 mr-1.5">
-                        حالات / ساعة
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEditingCasesPerHour((prev) => Math.min(60, prev + 1))
-                      }
-                      disabled={editingCasesPerHour >= 60}
-                      className="flex h-9 w-10 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-700 shadow-2xs hover:bg-slate-100 active:scale-95 disabled:opacity-40"
-                    >
-                      <Plus size={14} />
-                    </button>
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={() => setShowScheduleModal(false)}
-                    disabled={savingSchedule}
-                    className="h-9 rounded-xl border border-slate-200 bg-white px-4 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
+                    onClick={() =>
+                      setEditingCasesPerHour((prev) => Math.min(60, prev + 1))
+                    }
+                    disabled={editingCasesPerHour >= 60}
+                    className="flex h-11 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-700 shadow-2xs hover:bg-slate-100 active:scale-95 disabled:opacity-40 transition"
                   >
-                    إلغاء
-                  </button>
-
-                  <button
-                    type="submit"
-                    disabled={savingSchedule || editingWorkDays.length === 0}
-                    className="inline-flex h-9 items-center gap-1.5 rounded-xl px-5 text-xs font-black text-white shadow-sm transition active:scale-95 disabled:opacity-40"
-                    style={{ background: SIGNATURE_GRADIENT }}
-                  >
-                    {savingSchedule ? (
-                      <>
-                        <RefreshCw size={13} className="animate-spin" />
-                        <span>جارٍ الحفظ...</span>
-                      </>
-                    ) : (
-                      <>
-                        <Check size={14} />
-                        <span>حفظ التعديلات</span>
-                      </>
-                    )}
+                    <Plus size={16} />
                   </button>
                 </div>
-              </form>
-            </motion.div>
+              </div>
+            </div>
           </div>
-        )}
-      </AnimatePresence>
+
+          {/* ── Fixed / Bottom Action Controls ── */}
+          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={() => setShowScheduleModal(false)}
+              disabled={savingSchedule}
+              className="h-11 rounded-2xl border border-slate-200 bg-white px-6 text-xs font-black text-slate-700 hover:bg-slate-100 transition shadow-2xs"
+            >
+              إلغاء
+            </button>
+
+            <button
+              type="submit"
+              disabled={savingSchedule || editingWorkDays.length === 0}
+              className="inline-flex h-11 items-center gap-2 rounded-2xl px-7 text-xs font-black text-white shadow-sm transition active:scale-95 disabled:opacity-40"
+              style={{ background: SIGNATURE_GRADIENT }}
+            >
+              {savingSchedule ? (
+                <>
+                  <RefreshCw size={15} className="animate-spin" />
+                  <span>جارٍ الحفظ...</span>
+                </>
+              ) : (
+                <>
+                  <Check size={16} />
+                  <span>حفظ التعديلات</span>
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </motion.div>
+    </div>
+  )}
+</AnimatePresence>
 
       {/* ── Delete Confirmation Modal ── */}
       <AnimatePresence>
@@ -2296,13 +2241,10 @@ export default function Appointments() {
                 </b>{" "}
                 المحدد بتاريخ{" "}
                 <b className="text-slate-800">
-                  {new Date(appointmentToDelete.appointmentAt).toLocaleString(
-                    "ar-EG",
-                    {
-                      dateStyle: "medium",
-                      timeStyle: "short",
-                    },
-                  )}
+                  {cairoDateFormatter(appointmentToDelete.appointmentAt, {
+                    dateStyle: "medium",
+                    timeStyle: "short",
+                  })}
                 </b>
               </p>
 

@@ -19,6 +19,7 @@ import ExternalDebt from './models/ExternalDebt.js';
 import Notification from './models/Notification.js';
 import { createNotification, addSseClient, removeSseClient } from './utils/notifications.js';
 import { connectToDatabase } from './db.js';
+import { cairoAddDays, cairoAddHours, cairoLocalDateTime, cairoParts, cairoStartOfDay, parseAppointmentDate, appointmentTimeZone } from './timezone.js';
 
 import { isDocpointOrDoctor, hasAccess, getEffectiveRole, isDocpointDoctor } from './auth.js';
 
@@ -149,8 +150,7 @@ export function buildArabicRegex(text) {
  */
 export async function purgeExpiredAppointments() {
   try {
-    const startOfToday = new Date();
-    startOfToday.setHours(0, 0, 0, 0);
+    const startOfToday = cairoStartOfDay(new Date());
     const result = await Appointment.deleteMany({ appointmentAt: { $lt: startOfToday } });
     if (result.deletedCount > 0) {
       console.log(`[Auto-Purge] Cleaned up ${result.deletedCount} expired day appointment(s) (< ${startOfToday.toISOString().split('T')[0]}).`);
@@ -784,17 +784,22 @@ app.get(['/api/appointments/available-slots', '/api/public/available-slots'], as
 app.post(['/api/appointments/public-book', '/api/public/book'], async (req, res, next) => {
   try {
     const { fullName, phone, clinicId, appointmentAt, notes = '' } = req.body;
-    if (!fullName || !phone || !appointmentAt) {
+    if (!fullName || !phone || !(appointmentAt || (req.body.appointmentDate && req.body.appointmentTime))) {
       return res.status(400).json({ message: 'يرجى استكمال البيانات المطلوبة (الاسم، الرقم، وتاريخ الموعد).' });
     }
 
-    const date = new Date(appointmentAt);
-    if (Number.isNaN(date.getTime())) {
+    let date;
+    try {
+      date = parseAppointmentDate(req.body);
+    } catch (error) {
+      return res.status(error.status || 400).json({ message: error.message });
+    }
+    if (!date) {
       return res.status(400).json({ message: 'تاريخ الموعد غير صالح.' });
     }
 
     const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const startOfToday = cairoStartOfDay(now);
     if (date < startOfToday) {
       return res.status(400).json({ message: 'لا يمكن حجز موعد في تاريخ سابق. يرجى اختيار تاريخ اليوم أو الأيام القادمة.' });
     }
@@ -823,8 +828,8 @@ app.post(['/api/appointments/public-book', '/api/public/book'], async (req, res,
 
     if (existingPatientBooking) {
       const apptDate = new Date(existingPatientBooking.appointmentAt);
-      const dateFormatted = apptDate.toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' });
-      const timeFormatted = apptDate.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+      const dateFormatted = apptDate.toLocaleDateString('ar-EG', { timeZone: appointmentTimeZone, day: 'numeric', month: 'short' });
+      const timeFormatted = apptDate.toLocaleTimeString('ar-EG', { timeZone: appointmentTimeZone, hour: '2-digit', minute: '2-digit' });
       const clinicName = existingPatientBooking.clinic?.name || 'العيادة';
 
       return res.status(409).json({
@@ -901,7 +906,7 @@ app.get(['/api/appointments/my-booking', '/api/public/my-booking'], async (req, 
     }
 
     const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const startOfToday = cairoStartOfDay(now);
 
     const activeBooking = await Appointment.findOne({
       patient: pId,
@@ -924,11 +929,11 @@ app.get(['/api/appointments/my-booking', '/api/public/my-booking'], async (req, 
 app.put(['/api/appointments/:id/reschedule', '/api/appointments/patient-reschedule', '/api/public/reschedule'], async (req, res, next) => {
   try {
     const apptId = req.params.id || req.body.appointmentId;
-    const { appointmentAt, clinicId } = req.body;
+    const { appointmentAt, clinicId, appointmentDate, appointmentTime } = req.body;
     if (!apptId) {
       return res.status(400).json({ message: 'يرجى تزويد معرف الحجز المراد تعديله.' });
     }
-    if (!appointmentAt) {
+    if (!(appointmentAt || (appointmentDate && appointmentTime))) {
       return res.status(400).json({ message: 'يرجى تحديد موعد الحجز الجديد.' });
     }
 
@@ -937,13 +942,18 @@ app.put(['/api/appointments/:id/reschedule', '/api/appointments/patient-reschedu
       return res.status(404).json({ message: 'الحجز غير موجود.' });
     }
 
-    const date = new Date(appointmentAt);
-    if (Number.isNaN(date.getTime())) {
+    let date;
+    try {
+      date = parseAppointmentDate(req.body);
+    } catch (error) {
+      return res.status(error.status || 400).json({ message: error.message });
+    }
+    if (!date) {
       return res.status(400).json({ message: 'تاريخ الموعد غير صالح.' });
     }
 
     const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const startOfToday = cairoStartOfDay(now);
     if (date < startOfToday) {
       return res.status(400).json({ message: 'لا يمكن حجز موعد في تاريخ سابق. يرجى اختيار تاريخ اليوم أو الأيام القادمة.' });
     }
@@ -2043,11 +2053,13 @@ async function validateClinicScheduleAndCapacity(clinicId, appointmentDate) {
   const clinic = await Clinic.findById(clinicId);
   if (!clinic) return;
 
-  // 0. Saturday-to-Friday Weekly Cycle Validation
+  // 0. Saturday-to-Friday Weekly Cycle Validation in the clinic timezone
   const now = new Date();
-  const formatKey = (d) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
-  const todayKey = formatKey(now);
-  const apptKey = formatKey(appointmentDate);
+  const nowParts = cairoParts(now);
+  const appointmentParts = cairoParts(appointmentDate);
+  const formatKey = (parts) => `${parts.year}-${String(parts.month).padStart(2, '0')}-${String(parts.day).padStart(2, '0')}`;
+  const todayKey = formatKey(nowParts);
+  const apptKey = formatKey(appointmentParts);
 
   if (apptKey < todayKey) {
     const err = new Error('عفواً، لا يمكن حجز موعد في تاريخ سابق.');
@@ -2055,17 +2067,17 @@ async function validateClinicScheduleAndCapacity(clinicId, appointmentDate) {
     throw err;
   }
 
-  const currentDayOfWeek = now.getDay();
-  const diffToSaturday = (currentDayOfWeek + 1) % 7;
-  const currentSaturday = new Date(now);
-  currentSaturday.setDate(now.getDate() - diffToSaturday);
-  currentSaturday.setHours(0, 0, 0, 0);
+  const cairoWeekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: appointmentTimeZone,
+    weekday: 'short',
+  });
+  const weekdayNumbers = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+  const todayWeekday = weekdayNumbers[cairoWeekday.format(now)];
+  const diffToSaturday = (todayWeekday + 1) % 7;
+  const currentSaturday = cairoAddDays(now, -diffToSaturday, { hour: 0, minute: 0, second: 0 });
+  const currentFriday = cairoAddDays(currentSaturday, 6, { hour: 23, minute: 59, second: 59 });
 
-  const currentFriday = new Date(currentSaturday);
-  currentFriday.setDate(currentSaturday.getDate() + 6);
-  currentFriday.setHours(23, 59, 59, 999);
-
-  const fridayKey = formatKey(currentFriday);
+  const fridayKey = formatKey(cairoParts(currentFriday));
 
   if (apptKey > fridayKey) {
     const err = new Error('الحجز متاح فقط للأيام المتبقية في الأسبوع الحالي (من السبت إلى الجمعة). يُفتح حجز الأسبوع القادم تلقائياً فجر السبت القادم.');
@@ -2080,7 +2092,11 @@ async function validateClinicScheduleAndCapacity(clinicId, appointmentDate) {
   const shiftEnd = clinic.shiftEnd || '22:00';
   const casesPerHour = clinic.casesPerHour || 4;
 
-  const dayOfWeek = appointmentDate.getDay();
+  const appointmentWeekday = new Intl.DateTimeFormat('en-US', {
+    timeZone: appointmentTimeZone,
+    weekday: 'short',
+  });
+  const dayOfWeek = weekdayNumbers[appointmentWeekday.format(appointmentDate)];
   const dayNames = { 0: 'الأحد', 1: 'الاثنين', 2: 'الثلاثاء', 3: 'الأربعاء', 4: 'الخميس', 5: 'الجمعة', 6: 'السبت' };
 
   // 1. Operating Days Check
@@ -2092,7 +2108,7 @@ async function validateClinicScheduleAndCapacity(clinicId, appointmentDate) {
   }
 
   // 2. Shift Hours Check
-  const apptMins = appointmentDate.getHours() * 60 + appointmentDate.getMinutes();
+  const apptMins = appointmentParts.hour * 60 + appointmentParts.minute;
   const [startH, startM] = shiftStart.split(':').map(Number);
   const [endH, endM] = shiftEnd.split(':').map(Number);
   const startMins = startH * 60 + (startM || 0);
@@ -2111,10 +2127,12 @@ async function validateClinicScheduleAndCapacity(clinicId, appointmentDate) {
   }
 
   // 3. Hourly Intake Capacity Check
-  const windowStart = new Date(appointmentDate);
-  windowStart.setMinutes(0, 0, 0);
-  const windowEnd = new Date(windowStart);
-  windowEnd.setHours(windowEnd.getHours() + 1);
+  const windowStart = cairoLocalDateTime({
+    ...appointmentParts,
+    minute: 0,
+    second: 0,
+  });
+  const windowEnd = cairoAddHours(windowStart, 1);
 
   const clinicPatients = await Patient.find({ clinic: clinic._id }).select('_id').lean();
   const clinicPatientIds = clinicPatients.map(p => p._id);
@@ -2129,7 +2147,7 @@ async function validateClinicScheduleAndCapacity(clinicId, appointmentDate) {
   });
 
   if (bookedCount >= casesPerHour) {
-    const windowStartStr = windowStart.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+    const windowStartStr = windowStart.toLocaleTimeString('ar-EG', { timeZone: appointmentTimeZone, hour: '2-digit', minute: '2-digit' });
     const err = new Error(`عفواً، تم اكتمال السعة القصوى لعدد الحالات في الساعة ${windowStartStr} (تم حجز ${bookedCount} من أصل ${casesPerHour} حالات المتاحة).`);
     err.status = 400;
     throw err;
@@ -2139,16 +2157,16 @@ async function validateClinicScheduleAndCapacity(clinicId, appointmentDate) {
 app.post('/api/appointments', auth, async (req, res, next) => {
   try {
     const { patientId, clinicId, appointmentAt, notes = '', appointmentType = 'كشف جديد', fee = 0, status = 'مؤكد' } = req.body;
-    if (!patientId || !appointmentAt) return res.status(400).json({ message: 'يرجى اختيار المريض وتحديد موعد الحجز.' });
+    if (!patientId || !(appointmentAt || (req.body.appointmentDate && req.body.appointmentTime))) return res.status(400).json({ message: 'يرجى اختيار المريض وتحديد موعد الحجز.' });
     const patient = await Patient.findById(patientId);
     if (!patient) return res.status(404).json({ message: 'المريض المختار غير موجود.' });
 
-    const date = new Date(appointmentAt);
-    if (Number.isNaN(date.getTime())) return res.status(400).json({ message: 'تاريخ الموعد غير صالح.' });
+    const date = parseAppointmentDate(req.body);
+    if (!date) return res.status(400).json({ message: 'تاريخ الموعد غير صالح.' });
 
     // Forward-Only Date Validation
     const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+    const startOfToday = cairoStartOfDay(now);
     if (date < startOfToday) {
       return res.status(400).json({ message: 'لا يمكن حجز موعد في تاريخ سابق. يرجى اختيار تاريخ اليوم أو الأيام القادمة.' });
     }
@@ -2165,8 +2183,8 @@ app.post('/api/appointments', auth, async (req, res, next) => {
 
     if (existingPatientBooking) {
       const apptDate = new Date(existingPatientBooking.appointmentAt);
-      const dateFormatted = apptDate.toLocaleDateString('ar-EG', { day: 'numeric', month: 'short' });
-      const timeFormatted = apptDate.toLocaleTimeString('ar-EG', { hour: '2-digit', minute: '2-digit' });
+      const dateFormatted = apptDate.toLocaleDateString('ar-EG', { timeZone: appointmentTimeZone, day: 'numeric', month: 'short' });
+      const timeFormatted = apptDate.toLocaleTimeString('ar-EG', { timeZone: appointmentTimeZone, hour: '2-digit', minute: '2-digit' });
       const clinicName = existingPatientBooking.clinic?.name || 'العيادة';
 
       return res.status(409).json({
@@ -2222,14 +2240,15 @@ app.post('/api/appointments', auth, async (req, res, next) => {
       { path: 'clinic', select: 'name location specialty' }
     ]);
 
-    const apptTimeStr = date.toLocaleDateString('ar-EG', {
+    const apptTimeStr = new Intl.DateTimeFormat('ar-EG', {
+      timeZone: appointmentTimeZone,
       weekday: 'long',
       year: 'numeric',
       month: 'short',
       day: 'numeric',
       hour: '2-digit',
-      minute: '2-digit'
-    });
+      minute: '2-digit',
+    }).format(date);
     createNotification({
       title: 'حجز موعد جديد',
       message: `تم حجز موعد للمريض "${patient.fullName}" بتاريخ ${apptTimeStr}.`,
@@ -2257,7 +2276,34 @@ app.put('/api/appointments/:id', auth, async (req, res, next) => {
     if (notes !== undefined) appointment.notes = notes;
     if (fee !== undefined) appointment.fee = Number(fee) || 0;
     if (appointmentType) appointment.appointmentType = appointmentType;
-    if (appointmentAt) appointment.appointmentAt = new Date(appointmentAt);
+    if (appointmentAt || req.body.appointmentDate || req.body.appointmentTime) {
+      const parsedAppointmentAt = parseAppointmentDate(req.body);
+      if (!parsedAppointmentAt) return res.status(400).json({ message: 'تاريخ الموعد غير صالح.' });
+
+      const now = new Date();
+      const startOfToday = cairoStartOfDay(now);
+      if (parsedAppointmentAt < startOfToday) {
+        return res.status(400).json({ message: 'لا يمكن حجز موعد في تاريخ سابق.' });
+      }
+      if (parsedAppointmentAt < now) {
+        return res.status(400).json({ message: 'توقيت الحجز المحدد قد مضى بالفعل اليوم.' });
+      }
+
+      if (appointment.clinic) {
+        await validateClinicScheduleAndCapacity(appointment.clinic, parsedAppointmentAt);
+        const conflict = await Appointment.findOne({
+          _id: { $ne: appointment._id },
+          clinic: appointment.clinic,
+          status: { $ne: 'ملغي' },
+          appointmentAt: parsedAppointmentAt,
+        });
+        if (conflict) {
+          return res.status(409).json({ message: 'هذا الموعد محجوز بالفعل لمريض آخر، يرجى اختيار وقت آخر.' });
+        }
+      }
+
+      appointment.appointmentAt = parsedAppointmentAt;
+    }
 
     await appointment.save();
     await appointment.populate([
@@ -2744,8 +2790,8 @@ app.get(['/api/dashboard/sidebar-counts', '/api/sidebar-counts'], auth, async (r
     await purgeExpiredAppointments();
 
     const now = new Date();
-    const startOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0);
-    const endOfDay = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999);
+    const startOfDay = cairoStartOfDay(now);
+    const endOfDay = cairoAddHours(startOfDay, 24 - (1 / 3600));
 
     const adminId = req.admin?.id || req.admin?._id;
 
