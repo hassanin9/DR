@@ -299,7 +299,7 @@ export default function Home() {
         const now = new Date();
         const todayKey = cairoDateKey(now);
         const startOfDay = cairoStartOfDay(now);
-        const weekFromNow = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000);
+        const weekFromNow = new Date(startOfDay.getTime() + 7 * 24 * 60 * 60 * 1000);
 
         // Fetch all data in parallel
         const [patients, allAppointments, sidebarCounts] = await Promise.all([

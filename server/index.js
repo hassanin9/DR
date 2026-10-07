@@ -2048,7 +2048,7 @@ app.get('/api/appointments', auth, async (req, res, next) => {
 });
 
 // Helper: Validate Clinic Operating Days, Shift Hours, and Hourly Intake Capacity
-async function validateClinicScheduleAndCapacity(clinicId, appointmentDate) {
+async function validateClinicScheduleAndCapacity(clinicId, appointmentDate, excludeAppointmentId = null) {
   if (!clinicId) return;
   const clinic = await Clinic.findById(clinicId);
   if (!clinic) return;
@@ -2137,14 +2137,17 @@ async function validateClinicScheduleAndCapacity(clinicId, appointmentDate) {
   const clinicPatients = await Patient.find({ clinic: clinic._id }).select('_id').lean();
   const clinicPatientIds = clinicPatients.map(p => p._id);
 
-  const bookedCount = await Appointment.countDocuments({
+  const bookedQuery = {
     $or: [
       { patient: { $in: clinicPatientIds } },
       { clinic: clinic._id }
     ],
     status: { $ne: 'ملغي' },
     appointmentAt: { $gte: windowStart, $lt: windowEnd }
-  });
+  };
+  if (excludeAppointmentId) bookedQuery._id = { $ne: excludeAppointmentId };
+
+  const bookedCount = await Appointment.countDocuments(bookedQuery);
 
   if (bookedCount >= casesPerHour) {
     const windowStartStr = windowStart.toLocaleTimeString('ar-EG', { timeZone: appointmentTimeZone, hour: '2-digit', minute: '2-digit' });
@@ -2277,7 +2280,12 @@ app.put('/api/appointments/:id', auth, async (req, res, next) => {
     if (fee !== undefined) appointment.fee = Number(fee) || 0;
     if (appointmentType) appointment.appointmentType = appointmentType;
     if (appointmentAt || req.body.appointmentDate || req.body.appointmentTime) {
-      const parsedAppointmentAt = parseAppointmentDate(req.body);
+      let parsedAppointmentAt;
+      try {
+        parsedAppointmentAt = parseAppointmentDate(req.body);
+      } catch (error) {
+        return res.status(error.status || 400).json({ message: error.message, error: error.message });
+      }
       if (!parsedAppointmentAt) return res.status(400).json({ message: 'تاريخ الموعد غير صالح.' });
 
       const now = new Date();
@@ -2290,10 +2298,15 @@ app.put('/api/appointments/:id', auth, async (req, res, next) => {
       }
 
       if (appointment.clinic) {
-        await validateClinicScheduleAndCapacity(appointment.clinic, parsedAppointmentAt);
+        await validateClinicScheduleAndCapacity(appointment.clinic, parsedAppointmentAt, appointment._id);
+        const clinicPatients = await Patient.find({ clinic: appointment.clinic }).select('_id').lean();
+        const clinicPatientIds = clinicPatients.map((patient) => patient._id);
         const conflict = await Appointment.findOne({
           _id: { $ne: appointment._id },
-          clinic: appointment.clinic,
+          $or: [
+            { clinic: appointment.clinic },
+            { patient: { $in: clinicPatientIds } },
+          ],
           status: { $ne: 'ملغي' },
           appointmentAt: parsedAppointmentAt,
         });
@@ -2313,6 +2326,9 @@ app.put('/api/appointments/:id', auth, async (req, res, next) => {
 
     res.json(appointment);
   } catch (error) {
+    if (error.status) {
+      return res.status(error.status).json({ message: error.message, error: error.message });
+    }
     next(error);
   }
 });

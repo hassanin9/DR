@@ -9,6 +9,7 @@
     "dev:full": "concurrently \"npm run server\" \"npm run dev\"",
     "build": "vite build",
     "lint": "eslint .",
+    "test": "node --test server/timezone.test.js",
     "preview": "vite preview"
   },
   "dependencies": {

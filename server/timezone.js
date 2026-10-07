@@ -60,7 +60,8 @@ export function parseAppointmentDate({ appointmentAt, appointmentDate, appointme
       error.status = 400;
       throw error;
     }
-    const localValue = `${appointmentDate || ''}T${appointmentTime || ''}:00`;
+    const normalizedTime = String(appointmentTime || '').trim();
+    const localValue = `${appointmentDate || ''}T${normalizedTime.length === 5 ? `${normalizedTime}:00` : normalizedTime}`;
     const parsed = parseLocalWallTime(localValue);
     if (!parsed) {
       const error = new Error('تاريخ أو وقت الموعد غير صالح أو غير موجود في توقيت القاهرة.');

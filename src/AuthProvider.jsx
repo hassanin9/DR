@@ -1,4 +1,3 @@
-/* eslint-disable react-refresh/only-export-components */
 import { createContext, useContext, useState, useCallback, useMemo } from 'react';
 import { getEffectiveRole, isDocpointOrDoctor, isDocpointDoctor, hasAccess, getRoleMeta } from './utils/auth';
 
