@@ -35,7 +35,7 @@ import {
 } from "../../utils/auth";
 
 const SIGNATURE_GRADIENT =
-  "linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)";
+  "linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)";
 
 // Settings Tabs Configuration with explicit Role Access Guards
 const ALL_SETTINGS_TABS = [
@@ -58,6 +58,18 @@ const ALL_SETTINGS_TABS = [
     roles: ["developer", "docpoint", "doctor"],
   },
 ];
+
+const formatTime12 = (timeStr) => {
+  if (!timeStr) return "";
+  if (timeStr === "23:59") return "11:59 م";
+  const [hStr, mStr] = timeStr.split(":");
+  let h = parseInt(hStr, 10);
+  const m = parseInt(mStr || "0", 10);
+  if (isNaN(h)) return timeStr;
+  const period = (h >= 12 && h < 24) ? "م" : "ص";
+  const h12 = h % 12 || 12;
+  return `${String(h12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${period}`;
+};
 
 // Custom Toast Hook
 function useToast() {
@@ -277,8 +289,8 @@ export default function Settings() {
     location: "",
     specialty: "",
     phone: "",
-    shiftStart: "16:00",
-    shiftEnd: "22:00",
+    shiftStart: "00:00",
+    shiftEnd: "23:59",
     casesPerHour: 4,
   });
 
@@ -392,8 +404,8 @@ export default function Settings() {
       location: clinic.location || "",
       specialty: clinic.specialty || "",
       phone: clinic.phone || "",
-      shiftStart: clinic.shiftStart || "16:00",
-      shiftEnd: clinic.shiftEnd || "22:00",
+      shiftStart: clinic.shiftStart || "00:00",
+      shiftEnd: clinic.shiftEnd || "23:59",
       casesPerHour: clinic.casesPerHour || 4,
     });
     setShowEditClinicModal(true);
@@ -795,7 +807,7 @@ export default function Settings() {
                             <p className="flex items-center gap-2">
                               <Clock className="h-3.5 w-3.5 text-slate-400 shrink-0" />
                               <span>
-                                الدوام: {clinic.shiftStart || "16:00"} - {clinic.shiftEnd || "22:00"}
+                                الدوام: {formatTime12(clinic.shiftStart || "00:00")} - {formatTime12(clinic.shiftEnd || "23:59")}
                               </span>
                             </p>
                             <p className="flex items-center gap-2">
@@ -1376,89 +1388,100 @@ export default function Settings() {
                   />
                 </div>
 
-                <div className="grid grid-cols-3 gap-2.5">
-                  <div>
-                    <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                      بداية الدوام
-                    </label>
-                    <select
-                      value={
-                        editClinicForm.shiftStart?.split(":")[0]
-                          ? `${editClinicForm.shiftStart.split(":")[0].padStart(2, "0")}:00`
-                          : "09:00"
-                      }
-                      onChange={(e) =>
-                        setEditClinicForm({
-                          ...editClinicForm,
-                          shiftStart: e.target.value,
-                        })
-                      }
-                      className="w-full rounded-xl border border-slate-200/80 bg-slate-50/50 p-2 text-xs font-bold outline-none focus:border-slate-400 focus:bg-white"
-                    >
-                      {Array.from({ length: 24 }).map((_, i) => {
-                        const h24 = String(i).padStart(2, "0");
-                        const val = `${h24}:00`;
-                        const period = i >= 12 ? "PM" : "AM";
-                        const h12 = i === 0 ? 12 : i > 12 ? i - 12 : i;
-                        return (
-                          <option key={`start-${val}`} value={val}>
-                            {String(h12).padStart(2, "0")}:00 {period}
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </div>
+               <div className="grid grid-cols-3 gap-2.5">
+  {/* بداية الدوام */}
+  <div>
+    <label className="text-[11px] font-bold text-slate-600 block mb-1">
+      بداية الدوام
+    </label>
+    <select
+      value={
+        editClinicForm.shiftStart
+          ? `${editClinicForm.shiftStart.split(":")[0].padStart(2, "0")}:00`
+          : "00:00"
+      }
+      onChange={(e) =>
+        setEditClinicForm({
+          ...editClinicForm,
+          shiftStart: e.target.value,
+        })
+      }
+      className="w-full rounded-xl border border-slate-200/80 bg-slate-50/50 p-2 text-xs font-bold outline-none focus:border-slate-400 focus:bg-white"
+    >
+      {Array.from({ length: 24 }).map((_, i) => {
+        const h24 = String(i).padStart(2, "0");
+        const val = `${h24}:00`;
+        const period = i >= 12 ? "م" : "ص";
+        const h12 = i === 0 ? 12 : i > 12 ? i - 12 : i;
+        return (
+          <option key={`start-${val}`} value={val}>
+            {String(h12).padStart(2, "0")}:00 {period} {i === 0 ? "(00:00 بداية اليوم)" : ""}
+          </option>
+        );
+      })}
+    </select>
+  </div>
 
-                  <div>
-                    <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                      نهاية الدوام
-                    </label>
-                    <select
-                      value={
-                        editClinicForm.shiftEnd?.split(":")[0]
-                          ? `${editClinicForm.shiftEnd.split(":")[0].padStart(2, "0")}:00`
-                          : "22:00"
-                      }
-                      onChange={(e) =>
-                        setEditClinicForm({
-                          ...editClinicForm,
-                          shiftEnd: e.target.value,
-                        })
-                      }
-                      className="w-full rounded-xl border border-slate-200/80 bg-slate-50/50 p-2 text-xs font-bold outline-none focus:border-slate-400 focus:bg-white"
-                    >
-                      {Array.from({ length: 24 }).map((_, i) => {
-                        const h24 = String(i).padStart(2, "0");
-                        const val = `${h24}:00`;
-                        const period = i >= 12 ? "PM" : "AM";
-                        const h12 = i === 0 ? 12 : i > 12 ? i - 12 : i;
-                        return (
-                          <option key={`end-${val}`} value={val}>
-                            {String(h12).padStart(2, "0")}:00 {period}
-                          </option>
-                        );
-                      })}
-                    </select>
-                  </div>
+  {/* نهاية الدوام */}
+  <div>
+    <label className="text-[11px] font-bold text-slate-600 block mb-1">
+      نهاية الدوام
+    </label>
+    <select
+      value={
+        editClinicForm.shiftEnd === "23:59"
+          ? "23:59"
+          : editClinicForm.shiftEnd?.split(":")[0]
+          ? `${editClinicForm.shiftEnd.split(":")[0].padStart(2, "0")}:00`
+          : "23:59"
+      }
+      onChange={(e) =>
+        setEditClinicForm({
+          ...editClinicForm,
+          shiftEnd: e.target.value,
+        })
+      }
+      className="w-full rounded-xl border border-slate-200/80 bg-slate-50/50 p-2 text-xs font-bold outline-none focus:border-slate-400 focus:bg-white"
+    >
+      {Array.from({ length: 24 }).map((_, i) => {
+        const hour = i + 1; // خيارات النهاية من الساعة 01:00 صباحاً
+        if (hour < 24) {
+          const h24 = String(hour).padStart(2, "0");
+          const val = `${h24}:00`;
+          const period = hour >= 12 ? "م" : "ص";
+          const h12 = hour > 12 ? hour - 12 : hour;
+          return (
+            <option key={`end-${val}`} value={val}>
+              {String(h12).padStart(2, "0")}:00 {period}
+            </option>
+          );
+        }
+        return null;
+      })}
+      {/* خيار نهاية اليوم بالكامل حتى آخر دقيقة للداتابيز */}
+      <option value="23:59">11:59 م (23:59 نهاية اليوم)</option>
+    </select>
+  </div>
 
-                  <div>
-                    <label className="text-[11px] font-bold text-slate-600 block mb-1">
-                      حالات / ساعة
-                    </label>
-                    <input
-                      type="number"
-                      min="1"
-                      value={editClinicForm.casesPerHour}
-                      onChange={(e) =>
-                        setEditClinicForm({
-                          ...editClinicForm,
-                          casesPerHour: Number(e.target.value),
-                        })
-                      }
-                      className="w-full rounded-xl border border-slate-200/80 bg-slate-50/50 p-2 text-xs font-bold outline-none focus:border-slate-400 focus:bg-white text-center"
-                    />
-                  </div>
-                </div>
+  {/* حالات / ساعة */}
+  <div>
+    <label className="text-[11px] font-bold text-slate-600 block mb-1">
+      حالات / ساعة
+    </label>
+    <input
+      type="number"
+      min="1"
+      value={editClinicForm.casesPerHour || 4}
+      onChange={(e) =>
+        setEditClinicForm({
+          ...editClinicForm,
+          casesPerHour: Number(e.target.value),
+        })
+      }
+      className="w-full rounded-xl border border-slate-200/80 bg-slate-50/50 p-2 text-xs font-bold outline-none focus:border-slate-400 focus:bg-white text-center"
+    />
+  </div>
+</div>
 
                 <div className="flex gap-2 pt-2 border-t border-slate-100">
                   <button

@@ -96,12 +96,12 @@ function CalmOrganicShapes() {
         transition={{ duration: 20, repeat: Infinity, ease: 'easeInOut' }}
         className="absolute -top-16 left-1/2 -translate-x-1/2 w-48 h-48 sm:w-64 sm:h-64 opacity-40"
       >
-        <svg viewBox="0 0 200 200" className="w-full h-full drop-shadow-[0_20px_35px_rgba(3,105,161,0.12)]">
+        <svg viewBox="0 0 200 200" className="w-full h-full drop-shadow-[0_20px_35px_rgba(184,50,83,0.12)]">
           <defs>
             <linearGradient id="lightTorus" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#bae6fd" />
-              <stop offset="50%" stopColor="#38bdf8" />
-              <stop offset="100%" stopColor="#0284c7" />
+              <stop offset="0%" stopColor="#f7d0d9" />
+              <stop offset="50%" stopColor="#e3768f" />
+              <stop offset="100%" stopColor="#b83253" />
             </linearGradient>
           </defs>
           <path
@@ -132,12 +132,12 @@ function CalmOrganicShapes() {
         transition={{ duration: 24, repeat: Infinity, ease: 'easeInOut', delay: 1 }}
         className="absolute top-1/4 -left-14 sm:left-8 w-44 h-44 sm:w-56 sm:h-56 opacity-35"
       >
-        <svg viewBox="0 0 200 200" className="w-full h-full drop-shadow-[0_15px_30px_rgba(3,105,161,0.1)]">
+        <svg viewBox="0 0 200 200" className="w-full h-full drop-shadow-[0_15px_30px_rgba(184,50,83,0.1)]">
           <defs>
             <linearGradient id="lightZig" x1="0%" y1="0%" x2="100%" y2="100%">
-              <stop offset="0%" stopColor="#7dd3fc" />
-              <stop offset="60%" stopColor="#38bdf8" />
-              <stop offset="100%" stopColor="#0284c7" />
+              <stop offset="0%" stopColor="#f0aab9" />
+              <stop offset="60%" stopColor="#e3768f" />
+              <stop offset="100%" stopColor="#b83253" />
             </linearGradient>
           </defs>
           <path
@@ -166,12 +166,12 @@ function CalmOrganicShapes() {
         transition={{ duration: 22, repeat: Infinity, ease: 'easeInOut', delay: 2 }}
         className="absolute top-1/5 -right-16 sm:right-6 w-56 h-72 sm:w-68 sm:h-88 opacity-35"
       >
-        <svg viewBox="0 0 240 320" className="w-full h-full drop-shadow-[0_20px_35px_rgba(3,105,161,0.1)]">
+        <svg viewBox="0 0 240 320" className="w-full h-full drop-shadow-[0_20px_35px_rgba(184,50,83,0.1)]">
           <defs>
             <linearGradient id="lightSpiral" x1="20%" y1="0%" x2="80%" y2="100%">
-              <stop offset="0%" stopColor="#93c5fd" />
-              <stop offset="50%" stopColor="#38bdf8" />
-              <stop offset="100%" stopColor="#0284c7" />
+              <stop offset="0%" stopColor="#f7d0d9" />
+              <stop offset="50%" stopColor="#e3768f" />
+              <stop offset="100%" stopColor="#b83253" />
             </linearGradient>
           </defs>
           <path
@@ -193,12 +193,12 @@ function CalmOrganicShapes() {
         transition={{ duration: 25, repeat: Infinity, ease: 'easeInOut', delay: 3 }}
         className="absolute -bottom-16 left-8 sm:left-24 w-48 h-48 sm:w-60 sm:h-60 opacity-35"
       >
-        <svg viewBox="0 0 220 220" className="w-full h-full drop-shadow-[0_15px_30px_rgba(3,105,161,0.1)]">
+        <svg viewBox="0 0 220 220" className="w-full h-full drop-shadow-[0_15px_30px_rgba(184,50,83,0.1)]">
           <defs>
             <linearGradient id="lightBottom" x1="0%" y1="100%" x2="100%" y2="0%">
-              <stop offset="0%" stopColor="#0284c7" />
-              <stop offset="60%" stopColor="#38bdf8" />
-              <stop offset="100%" stopColor="#bae6fd" />
+              <stop offset="0%" stopColor="#b83253" />
+              <stop offset="60%" stopColor="#e3768f" />
+              <stop offset="100%" stopColor="#f7d0d9" />
             </linearGradient>
           </defs>
           <path
@@ -453,7 +453,7 @@ export default function Login() {
             disabled={isLoading}
             className="group relative mt-2 flex w-full items-center justify-center gap-2.5 overflow-hidden rounded-2xl py-3.5 text-sm font-bold text-white shadow-lg shadow-sky-600/25 transition-all duration-300 disabled:cursor-not-allowed disabled:opacity-65 cursor-pointer"
             style={{
-              background: 'linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)',
+              background: 'linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)',
             }}
           >
             {/* Soft Shimmer Light Sweep */}

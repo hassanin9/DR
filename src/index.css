@@ -1,1 +1,50 @@
 @import "tailwindcss";
+@config "../tailwind.config.js";
+
+:root {
+  --color-primary-50: #fdf2f4;
+  --color-primary-100: #fbe6eb;
+  --color-primary-200: #f7d0d9;
+  --color-primary-300: #f0aab9;
+  --color-primary-400: #e3768f;
+  --color-primary-500: #d04d6d;
+  --color-primary-600: #b83253;
+  --color-primary-700: #992341;
+  --color-primary-800: #802039;
+  --color-primary-900: #6d1e33;
+
+  --color-sky-50: #fdf2f4;
+  --color-sky-100: #fbe6eb;
+  --color-sky-200: #f7d0d9;
+  --color-sky-300: #f0aab9;
+  --color-sky-400: #e3768f;
+  --color-sky-500: #d04d6d;
+  --color-sky-600: #b83253;
+  --color-sky-700: #992341;
+  --color-sky-800: #802039;
+  --color-sky-900: #6d1e33;
+}
+
+@theme {
+  --color-primary-50: #fdf2f4;
+  --color-primary-100: #fbe6eb;
+  --color-primary-200: #f7d0d9;
+  --color-primary-300: #f0aab9;
+  --color-primary-400: #e3768f;
+  --color-primary-500: #d04d6d;
+  --color-primary-600: #b83253;
+  --color-primary-700: #992341;
+  --color-primary-800: #802039;
+  --color-primary-900: #6d1e33;
+
+  --color-sky-50: #fdf2f4;
+  --color-sky-100: #fbe6eb;
+  --color-sky-200: #f7d0d9;
+  --color-sky-300: #f0aab9;
+  --color-sky-400: #e3768f;
+  --color-sky-500: #d04d6d;
+  --color-sky-600: #b83253;
+  --color-sky-700: #992341;
+  --color-sky-800: #802039;
+  --color-sky-900: #6d1e33;
+}

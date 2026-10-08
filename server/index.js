@@ -7,7 +7,6 @@ import jwt from 'jsonwebtoken';
 import crypto from 'crypto';
 
 import Patient from './models/Patient.js';
-import PatientHistory from './models/PatientHistory.js';
 import Clinic from './models/Clinic.js';
 import Visit from './models/Visit.js';
 import Admin from './models/Admin.js';
@@ -1294,10 +1293,8 @@ app.post('/api/patients', auth, async (req, res, next) => {
         patient: patient._id,
         clinic: patient.clinic,
         title: 'كشف أولي',
-        cost: Number(initialFee),
-        amount: Number(initialFee),
+        price: Number(initialFee),
         notes: 'كشف وتسجيل أولي.',
-        financialNotes: 'سداد رسوم الكشف الأولي عند التسجيل.',
         createdBy: req.admin.id
       });
     }
@@ -1335,646 +1332,6 @@ app.put('/api/patients/:id', auth, doctor, async (req, res, next) => {
     const patient = await Patient.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
     if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
     res.json(patient);
-  } catch (error) {
-    next(error);
-  }
-});
-
-// PatientHistory Status Enums & Mappers
-const mapPlanStatusToEnum = (status) => {
-  if (status === 'لم نصل' || status === 'pending') return 'pending';
-  if (status === 'نعمل عليه' || status === 'in-progress') return 'in-progress';
-  if (status === 'تم' || status === 'completed') return 'completed';
-  return 'pending';
-};
-
-const mapPlanStatusToArabic = (status) => {
-  if (status === 'pending' || status === 'لم نصل') return 'لم نصل';
-  if (status === 'in-progress' || status === 'نعمل عليه') return 'نعمل عليه';
-  if (status === 'completed' || status === 'تم') return 'تم';
-  return 'لم نصل';
-};
-
-const mapToothStatusToEnum = (status) => {
-  if (status === 'سليم' || status === 'healthy') return 'healthy';
-  if (status === 'لم نصل' || status === 'planned') return 'planned';
-  if (status === 'نعمل عليه' || status === 'active') return 'active';
-  if (status === 'تم' || status === 'completed') return 'completed';
-  return 'healthy';
-};
-
-const mapToothStatusToArabic = (status) => {
-  if (status === 'healthy' || status === 'سليم') return 'سليم';
-  if (status === 'planned' || status === 'لم نصل') return 'لم نصل';
-  if (status === 'active' || status === 'نعمل عليه') return 'نعمل عليه';
-  if (status === 'completed' || status === 'تم') return 'تم';
-  return 'سليم';
-};
-
-// ─── Centralized Tooth Status Recalculation from Treatment Plans ───
-// Single source of truth: tooth status is ALWAYS derived from treatment plans.
-// Rule C: If no treatment plan references a tooth, it MUST be reset to 'healthy'.
-// Priority: in-progress ("نعمل عليه") > pending ("لم نصل") > completed ("تم") > healthy ("سليم")
-const recalcToothStatusFromPlans = (history, toothNum) => {
-  const toothKey = String(toothNum);
-  const relatedPlans = (history.treatmentPlans || []).filter((plan) =>
-    (plan.targetTeeth || []).map(Number).includes(toothNum)
-  );
-
-  if (relatedPlans.length === 0) {
-    // Rule C: No plans reference this tooth → reset to healthy default
-    return { status: 'healthy', procedures: [], notes: '' };
-  }
-
-  // Priority order: in-progress > pending > completed > healthy
-  const hasActive = relatedPlans.some((p) => p.status === 'in-progress');
-  const hasPending = relatedPlans.some((p) => p.status === 'pending');
-  const allCompleted = relatedPlans.every((p) => p.status === 'completed');
-
-  let status = 'planned';
-  if (hasActive) status = 'active';
-  else if (hasPending) status = 'planned';
-  else if (allCompleted) status = 'completed';
-
-  const proceduresList = relatedPlans.map((p) => p.procedureName || p.title).filter(Boolean);
-
-  return { status, procedures: proceduresList, notes: relatedPlans[0]?.notes || '' };
-};
-
-// ─── Sync Dental Chart Map from Treatment Plans (atomic, all teeth) ───
-const syncDentalChartFromPlans = (history) => {
-  if (!history.dentalChart) history.dentalChart = new Map();
-
-  // Collect all teeth currently referenced by treatment plans
-  const referencedTeeth = new Set();
-  (history.treatmentPlans || []).forEach((plan) => {
-    (plan.targetTeeth || []).forEach((toothNum) => {
-      referencedTeeth.add(String(toothNum));
-    });
-  });
-
-  // Recalculate status for every referenced tooth
-  referencedTeeth.forEach((toothKey) => {
-    const toothNum = Number(toothKey);
-    const computed = recalcToothStatusFromPlans(history, toothNum);
-    const existingRecord = history.dentalChart.get(toothKey) || { toothNumber: toothNum };
-
-    history.dentalChart.set(toothKey, {
-      ...existingRecord,
-      toothNumber: toothNum,
-      status: computed.status,
-      procedures: computed.procedures,
-      notes: existingRecord.notes !== undefined && existingRecord.notes !== '' 
-        ? existingRecord.notes 
-        : (computed.notes || ''),
-      notesSpi: existingRecord.notesSpi || '',
-      lastUpdated: new Date()
-    });
-  });
-
-  // Rule C: Reset any tooth in dentalChart that is NOT referenced by any plan
-  history.dentalChart.forEach((record, toothKey) => {
-    if (!referencedTeeth.has(toothKey)) {
-      history.dentalChart.set(toothKey, {
-        ...record,
-        toothNumber: Number(toothKey),
-        status: 'healthy',
-        procedures: [],
-        notes: record.notes || '',
-        notesSpi: record.notesSpi || '',
-        lastUpdated: new Date()
-      });
-    }
-  });
-};
-
-app.put('/api/patients/:id/treatment-plan', auth, async (req, res, next) => {
-  // ── Redirected: Now writes directly to PatientHistory (single source of truth) ──
-  try {
-    const { treatmentPlans, updatedBy } = req.body;
-    if (!Array.isArray(treatmentPlans)) {
-      return res.status(400).json({ message: 'الخطة العلاجية يجب أن تكون قائمة.' });
-    }
-    const patientId = req.params.id;
-    if (!mongoose.Types.ObjectId.isValid(patientId)) {
-      return res.status(400).json({ message: 'معرف المريض غير صالح.' });
-    }
-
-    let history = await PatientHistory.findOne({ patientId });
-    if (!history) {
-      const patient = await Patient.findById(patientId);
-      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
-      history = new PatientHistory({ patientId: patient._id, generalNotes: patient.medicalNotes || '' });
-    }
-
-    // Normalize & save treatment plans to PatientHistory
-    history.treatmentPlans = treatmentPlans.map((plan) => {
-      let teeth = Array.isArray(plan.targetTeeth)
-        ? plan.targetTeeth.map((t) => Number(t)).filter((t) => !isNaN(t) && t > 0)
-        : [];
-      if (teeth.length === 0 && plan.targetTooth && plan.targetTooth !== 'عام') {
-        teeth = String(plan.targetTooth).split(',').map((t) => Number(t.trim())).filter((t) => !isNaN(t) && t > 0);
-      }
-      return {
-        procedureName: plan.procedureName || '',
-        title: plan.title || plan.procedureName || '',
-        targetTeeth: teeth,
-        status: mapPlanStatusToEnum(plan.status),
-        cost: Number(plan.cost || plan.estimatedCost || 0),
-        notes: plan.notes || '',
-        notesSpi: plan.notesSpi !== undefined ? plan.notesSpi : (plan.notes || ''),
-        createdAt: plan.createdAt ? new Date(plan.createdAt) : new Date(),
-        completedAt: (plan.status === 'completed' || plan.status === 'تم') ? (plan.completedAt || new Date()) : undefined
-      };
-    });
-
-    if (!history.dentalChart) history.dentalChart = new Map();
-    syncDentalChartFromPlans(history);
-    if (updatedBy) history.updatedBy = updatedBy;
-    await history.save();
-
-    res.json({ message: 'تم حفظ الخطة العلاجية بنجاح.', patientHistory: history });
-  } catch (error) {
-    next(error);
-  }
-});
-
-app.put('/api/patients/:id/dental-chart', auth, async (req, res, next) => {
-  // ── Redirected: Now writes directly to PatientHistory ──
-  try {
-    const { toothNumber, status, notes = '', notesSpi = '', procedureName = '', treatmentPlan, linkedPlansUpdates } = req.body;
-    if (!toothNumber) return res.status(400).json({ message: 'رقم السن مطلوب.' });
-
-    const patientId = req.params.id;
-    if (!mongoose.Types.ObjectId.isValid(patientId)) {
-      return res.status(400).json({ message: 'معرف المريض غير صالح.' });
-    }
-
-    let history = await PatientHistory.findOne({ patientId });
-    if (!history) {
-      const patient = await Patient.findById(patientId);
-      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
-      history = new PatientHistory({ patientId: patient._id, generalNotes: patient.medicalNotes || '' });
-    }
-
-    if (!history.dentalChart) history.dentalChart = new Map();
-
-    const numTooth = Number(toothNumber);
-    const toothKey = String(numTooth);
-    const requestedStatus = mapToothStatusToEnum(status);
-    const shouldAddPlan = Boolean(treatmentPlan?.procedureName?.trim());
-
-    if (requestedStatus === 'healthy' && !shouldAddPlan) {
-      history.treatmentPlans = history.treatmentPlans.filter((plan) => {
-        plan.targetTeeth = (plan.targetTeeth || []).filter((t) => Number(t) !== numTooth);
-        return plan.targetTeeth.length > 0;
-      });
-      history.dentalChart.delete(toothKey);
-    } else if (shouldAddPlan) {
-      const existingPlan = history.treatmentPlans.find((p) =>
-        (p.targetTeeth || []).map(Number).includes(numTooth)
-      );
-      if (!existingPlan) {
-        const planStatus = requestedStatus === 'completed' ? 'completed' : requestedStatus === 'active' ? 'in-progress' : 'pending';
-        history.treatmentPlans.push({
-          title: treatmentPlan.procedureName.trim(),
-          procedureName: treatmentPlan.procedureName.trim(),
-          targetTeeth: [numTooth],
-          status: planStatus,
-          cost: Math.max(0, Number(treatmentPlan.cost) || 0),
-          notes: treatmentPlan.notes || notes || '',
-          createdAt: new Date(),
-        });
-      }
-      const existing = history.dentalChart.get(toothKey) || {};
-      history.dentalChart.set(toothKey, {
-        ...existing,
-        toothNumber: numTooth,
-        status: requestedStatus,
-        notes: notes !== undefined ? notes : (existing.notes || ''),
-        notesSpi: notesSpi !== undefined ? notesSpi : (existing.notesSpi || ''),
-        lastUpdated: new Date(),
-      });
-    } else {
-      // Manual status update without plan
-      const existing = history.dentalChart.get(toothKey) || {};
-      history.dentalChart.set(toothKey, {
-        toothNumber: numTooth,
-        status: requestedStatus,
-        notes: notes !== undefined ? notes : (existing.notes || ''),
-        notesSpi: notesSpi !== undefined ? notesSpi : (existing.notesSpi || ''),
-        procedures: procedureName ? [procedureName] : (existing.procedures || []),
-        lastUpdated: new Date(),
-      });
-    }
-
-    syncDentalChartFromPlans(history);
-    await history.save();
-
-    res.json({ message: 'تم تحديث حالة السن بنجاح.', patientHistory: history });
-  } catch (error) {
-    next(error);
-  }
-});
-
-/* ─── PatientHistory Clinical Routes ─── */
-app.get('/api/patient-history/:patientId', auth, async (req, res, next) => {
-  try {
-    const { patientId } = req.params;
-    if (!mongoose.Types.ObjectId.isValid(patientId)) {
-      return res.status(400).json({ message: 'معرف المريض غير صالح.' });
-    }
-
-    let history = await PatientHistory.findOne({ patientId });
-    if (!history) {
-      const patient = await Patient.findById(patientId);
-      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
-
-      // Create fresh history for new patients (no migration needed — Patient no longer stores dentalChart/treatmentPlans)
-      history = await PatientHistory.create({
-        patientId: patient._id,
-        treatmentPlans: [],
-        dentalChart: {},
-        generalNotes: patient.medicalNotes || '',
-        notes: '',
-        notesSpi: '',
-      });
-    }
-
-    res.json(history);
-  } catch (error) {
-    next(error);
-  }
-});
-
-app.put('/api/patient-history/:patientId', auth, async (req, res, next) => {
-  try {
-    const { patientId } = req.params;
-    if (!mongoose.Types.ObjectId.isValid(patientId)) {
-      return res.status(400).json({ message: 'معرف المريض غير صالح.' });
-    }
-
-    const { treatmentPlans, dentalChart, generalNotes, notes, notesSpi, updatedBy } = req.body;
-
-    let history = await PatientHistory.findOne({ patientId });
-    if (!history) {
-      const patient = await Patient.findById(patientId);
-      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
-      history = new PatientHistory({ patientId: patient._id });
-    }
-
-    if (Array.isArray(treatmentPlans)) {
-      history.treatmentPlans = treatmentPlans.map((plan) => {
-        let teeth = Array.isArray(plan.targetTeeth)
-          ? plan.targetTeeth.map((t) => Number(t)).filter((t) => !isNaN(t) && t > 0)
-          : [];
-
-        const singleToothNum = Number(plan.targetTooth);
-        if (teeth.length === 0 && !isNaN(singleToothNum) && singleToothNum > 0) {
-          teeth = [singleToothNum];
-        }
-
-        const titleStr = plan.title || plan.procedureName || '';
-
-        return {
-          title: titleStr,
-          procedureName: titleStr,
-          targetTeeth: teeth,
-          status: mapPlanStatusToEnum(plan.status),
-          cost: Number(plan.cost || plan.estimatedCost || 0),
-          notes: plan.notes || '',
-          notesSpi: plan.notesSpi !== undefined ? plan.notesSpi : (plan.notes || ''),
-          createdAt: plan.createdAt ? new Date(plan.createdAt) : new Date(),
-          completedAt: (plan.status === 'completed' || plan.status === 'تم') ? (plan.completedAt || new Date()) : undefined
-        };
-      });
-    }
-
-    if (!history.dentalChart) history.dentalChart = new Map();
-
-    if (dentalChart && typeof dentalChart === 'object') {
-      const entries = dentalChart instanceof Map ? dentalChart : Object.entries(dentalChart);
-      entries.forEach(([key, val]) => {
-        const numTooth = Number(key);
-        if (!isNaN(numTooth) && numTooth > 0) {
-          const toothKey = String(numTooth);
-          const existing = history.dentalChart.get(toothKey) || {};
-          const enumStatus = mapToothStatusToEnum(val.status || existing.status);
-
-          history.dentalChart.set(toothKey, {
-            toothNumber: numTooth,
-            status: enumStatus,
-            diagnosis: val.diagnosis || existing.diagnosis || '',
-            notes: val.notes !== undefined ? val.notes : (existing.notes || ''),
-            notesSpi: val.notesSpi !== undefined ? val.notesSpi : (existing.notesSpi || ''),
-            procedures: Array.isArray(val.procedures) ? val.procedures : (val.procedureName ? [val.procedureName] : (existing.procedures || [])),
-            lastUpdated: new Date()
-          });
-        }
-      });
-    }
-
-    // Bi-directional sync
-    const toothPlansMap = new Map();
-    history.treatmentPlans.forEach((plan) => {
-      (plan.targetTeeth || []).forEach((toothNum) => {
-        const toothKey = String(toothNum);
-        if (!toothPlansMap.has(toothKey)) toothPlansMap.set(toothKey, []);
-        toothPlansMap.get(toothKey).push(plan);
-      });
-    });
-
-    toothPlansMap.forEach((plans, toothKey) => {
-      const toothNum = Number(toothKey);
-      const existingRecord = history.dentalChart.get(toothKey) || { toothNumber: toothNum };
-
-      const hasActive = plans.some((p) => p.status === 'in-progress');
-      const hasPending = plans.some((p) => p.status === 'pending');
-      const allDone = plans.every((p) => p.status === 'completed');
-
-      let toothStatus = 'planned';
-      if (hasActive) toothStatus = 'active';
-      else if (hasPending) toothStatus = 'planned';
-      else if (allDone) toothStatus = 'completed';
-
-      const proceduresList = plans.map((p) => p.title || p.procedureName).filter(Boolean);
-
-      history.dentalChart.set(toothKey, {
-        ...existingRecord,
-        toothNumber: toothNum,
-        status: toothStatus,
-        procedures: proceduresList.length > 0 ? proceduresList : (existingRecord.procedures || []),
-        notes: existingRecord.notes || plans[0]?.notes || '',
-        lastUpdated: new Date()
-      });
-    });
-
-    if (generalNotes !== undefined) {
-      history.generalNotes = generalNotes;
-    }
-    if (notes !== undefined) {
-      history.notes = notes;
-    }
-    if (notesSpi !== undefined) {
-      history.notesSpi = notesSpi;
-    }
-    if (updatedBy) {
-      history.updatedBy = updatedBy;
-    }
-
-    await history.save();
-    res.json({ message: 'تم تحديث سجل المريض بنجاح.', patientHistory: history });
-  } catch (error) {
-    next(error);
-  }
-});
-
-app.put('/api/patient-history/:patientId/treatment-plan', auth, async (req, res, next) => {
-  try {
-    const { patientId } = req.params;
-    const { treatmentPlans, updatedBy, notesSourcePlanIndex } = req.body;
-    if (!Array.isArray(treatmentPlans)) {
-      return res.status(400).json({ message: 'الخطة العلاجية يجب أن تكون قائمة.' });
-    }
-
-    let history = await PatientHistory.findOne({ patientId });
-    if (!history) {
-      const patient = await Patient.findById(patientId);
-      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
-      history = new PatientHistory({ patientId: patient._id });
-    }
-
-    const previouslyTargetedTeeth = new Set();
-    history.treatmentPlans.forEach((plan) => {
-      (plan.targetTeeth || []).forEach((toothNum) => {
-        previouslyTargetedTeeth.add(String(toothNum));
-      });
-    });
-
-    // Process & normalize treatment plans
-    history.treatmentPlans = treatmentPlans.map((plan) => {
-      let teeth = Array.isArray(plan.targetTeeth)
-        ? plan.targetTeeth.map((t) => Number(t)).filter((t) => !isNaN(t) && t > 0)
-        : [];
-
-      if (teeth.length === 0 && plan.targetTooth && plan.targetTooth !== 'عام') {
-        teeth = String(plan.targetTooth)
-          .split(',')
-          .map((tooth) => Number(tooth.trim()))
-          .filter((tooth) => !isNaN(tooth) && tooth > 0);
-      }
-
-      return {
-        procedureName: plan.procedureName || '',
-        targetTeeth: teeth,
-        status: mapPlanStatusToEnum(plan.status),
-        cost: Number(plan.cost || plan.estimatedCost || 0),
-        notes: plan.notes || '',
-        notesSpi: plan.notesSpi !== undefined ? plan.notesSpi : (plan.notes || ''),
-        createdAt: plan.createdAt ? new Date(plan.createdAt) : new Date(),
-        completedAt: (plan.status === 'completed' || plan.status === 'تم') ? (plan.completedAt || new Date()) : undefined
-      };
-    });
-
-    const notesSourcePlan = Number.isInteger(notesSourcePlanIndex)
-      ? history.treatmentPlans[notesSourcePlanIndex]
-      : null;
-
-    if (!history.dentalChart) history.dentalChart = new Map();
-
-    // Use centralized synchronization: tooth status ALWAYS derived from treatment plans
-    syncDentalChartFromPlans(history);
-
-    if (updatedBy) history.updatedBy = updatedBy;
-    await history.save();
-
-    res.json({ message: 'تم حفظ الخطة العلاجية بنجاح.', patientHistory: history });
-  } catch (error) {
-    next(error);
-  }
-});
-
-app.put('/api/patient-history/:patientId/dental-chart', auth, async (req, res, next) => {
-  try {
-    const { patientId } = req.params;
-    const {
-      toothNumber,
-      status,
-      notes,
-      notesSpi,
-      procedures = [],
-      procedureName = '',
-      treatmentPlan,
-      linkedPlansUpdates,
-    } = req.body;
-
-    if (!toothNumber) {
-      return res.status(400).json({ message: 'رقم السن مطلوب.' });
-    }
-
-    const numTooth = Number(toothNumber);
-    const toothKey = String(numTooth);
-
-    let history = await PatientHistory.findOne({ patientId });
-    if (!history) {
-      const patient = await Patient.findById(patientId);
-      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
-      history = new PatientHistory({ patientId: patient._id });
-    }
-
-    if (!history.dentalChart) history.dentalChart = new Map();
-
-    const existing = history.dentalChart.get(toothKey) || {};
-    const requestedStatus = mapToothStatusToEnum(status || existing.status);
-    const shouldAddPlan = Boolean(treatmentPlan?.procedureName?.trim());
-
-    // Update or preserve tooth-level notes and notesSpi on this tooth record
-    const updatedToothNotes = notes !== undefined ? notes : (existing.notes || '');
-    const updatedToothNotesSpi = notesSpi !== undefined ? notesSpi : (existing.notesSpi || '');
-
-    if (requestedStatus === 'healthy' && !shouldAddPlan) {
-      // Rule C: Reset tooth status to healthy and remove from targetTeeth of ALL treatment plans
-      // Use centralized syncDentalChartFromPlans after filtering out this tooth from plans
-      history.treatmentPlans = history.treatmentPlans.filter((plan) => {
-        plan.targetTeeth = (plan.targetTeeth || []).filter((t) => Number(t) !== numTooth);
-        return plan.targetTeeth.length > 0;
-      });
-      // Keep notes/notesSpi for healthy tooth if provided, or reset
-      history.dentalChart.set(toothKey, {
-        toothNumber: numTooth,
-        status: 'healthy',
-        procedures: [],
-        notes: updatedToothNotes,
-        notesSpi: updatedToothNotesSpi,
-        lastUpdated: new Date()
-      });
-    } else {
-      // Rule B & D: Non-healthy status or explicit plan addition
-      if (shouldAddPlan) {
-        // Create new treatment plan for this tooth (supports multiple procedures per tooth)
-        const planEnumStatus = requestedStatus === 'completed'
-          ? 'completed'
-          : requestedStatus === 'active'
-            ? 'in-progress'
-            : 'pending';
-
-        const planNotes = treatmentPlan?.notes || '';
-        const planNotesSpi = treatmentPlan?.notesSpi !== undefined 
-          ? treatmentPlan.notesSpi 
-          : (treatmentPlan?.notes || '');
-
-        history.treatmentPlans.push({
-          title: treatmentPlan?.procedureName?.trim() || procedureName || `علاج سن #${numTooth}`,
-          procedureName: treatmentPlan?.procedureName?.trim() || procedureName || `علاج سن #${numTooth}`,
-          targetTeeth: [numTooth],
-          status: planEnumStatus,
-          cost: Math.max(0, Number(treatmentPlan?.cost) || 0),
-          notes: planNotes,
-          notesSpi: planNotesSpi,
-          createdAt: new Date(),
-        });
-      }
-      
-      // Update tooth record with provided notes and notesSpi
-      history.dentalChart.set(toothKey, {
-        ...existing,
-        toothNumber: numTooth,
-        status: requestedStatus,
-        notes: updatedToothNotes,
-        notesSpi: updatedToothNotesSpi,
-        procedures: procedureName ? [procedureName] : (existing.procedures || []),
-        lastUpdated: new Date()
-      });
-    }
-
-    // Apply linked plans updates if passed (for individual procedure decisions & independent notesSpi)
-    if (Array.isArray(linkedPlansUpdates) && linkedPlansUpdates.length > 0) {
-      linkedPlansUpdates.forEach((upd) => {
-        if (typeof upd.index === 'number' && history.treatmentPlans[upd.index]) {
-          if (upd.notes !== undefined) history.treatmentPlans[upd.index].notes = upd.notes;
-          if (upd.notesSpi !== undefined) history.treatmentPlans[upd.index].notesSpi = upd.notesSpi;
-          if (upd.status !== undefined) history.treatmentPlans[upd.index].status = upd.status;
-        }
-      });
-    }
-
-    // Use centralized synchronization: tooth status ALWAYS derived from treatment plans
-    syncDentalChartFromPlans(history);
-    history.markModified('dentalChart');
-
-    await history.save();
-
-    res.json({ message: 'تم تحديث حالة السن بنجاح.', patientHistory: history });
-  } catch (error) {
-    next(error);
-  }
-});
-
-app.put('/api/patient-history/:patientId/dental-chart/:toothNumber/notes', auth, async (req, res, next) => {
-  try {
-    const { patientId, toothNumber } = req.params;
-    const { notes } = req.body;
-
-    if (!mongoose.Types.ObjectId.isValid(patientId)) {
-      return res.status(400).json({ message: 'معرف المريض غير صالح.' });
-    }
-
-    const numTooth = Number(toothNumber);
-    if (!Number.isInteger(numTooth) || numTooth <= 0) {
-      return res.status(400).json({ message: 'رقم السن غير صالح.' });
-    }
-    if (typeof notes !== 'string') {
-      return res.status(400).json({ message: 'الملاحظات مطلوبة.' });
-    }
-
-    let history = await PatientHistory.findOne({ patientId });
-    if (!history) {
-      const patient = await Patient.findById(patientId);
-      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
-      history = new PatientHistory({ patientId: patient._id });
-    }
-
-    if (!history.dentalChart) history.dentalChart = new Map();
-    const toothKey = String(numTooth);
-    const toothRecord = history.dentalChart.get(toothKey);
-    if (toothRecord) {
-      toothRecord.notes = notes;
-      toothRecord.lastUpdated = new Date();
-    } else {
-      history.dentalChart.set(toothKey, {
-        toothNumber: numTooth,
-        status: 'healthy',
-        notes,
-        lastUpdated: new Date(),
-      });
-    }
-
-    history.markModified('dentalChart');
-    await history.save();
-    res.json({ message: 'تم تحديث ملاحظات السن بنجاح.', patientHistory: history });
-  } catch (error) {
-    next(error);
-  }
-});
-
-app.put('/api/patient-history/:patientId/general-notes', auth, async (req, res, next) => {
-  try {
-    const { patientId } = req.params;
-    const { generalNotes, notes, notesSpi } = req.body;
-
-    let history = await PatientHistory.findOne({ patientId });
-    if (!history) {
-      const patient = await Patient.findById(patientId);
-      if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
-      history = new PatientHistory({ patientId: patient._id });
-    }
-
-    if (generalNotes !== undefined) history.generalNotes = generalNotes;
-    if (notes !== undefined) history.notes = notes;
-    if (notesSpi !== undefined) history.notesSpi = notesSpi;
-
-    await history.save();
-    res.json({ message: 'تم تحديث الملاحظات بنجاح.', patientHistory: history });
   } catch (error) {
     next(error);
   }
@@ -2088,8 +1445,8 @@ async function validateClinicScheduleAndCapacity(clinicId, appointmentDate, excl
   const workDays = Array.isArray(clinic.workDays) && clinic.workDays.length > 0
     ? clinic.workDays
     : [0, 1, 2, 3, 4, 6];
-  const shiftStart = clinic.shiftStart || '16:00';
-  const shiftEnd = clinic.shiftEnd || '22:00';
+  const shiftStart = clinic.shiftStart || '00:00';
+  const shiftEnd = clinic.shiftEnd || '23:59';
   const casesPerHour = clinic.casesPerHour || 4;
 
   const appointmentWeekday = new Intl.DateTimeFormat('en-US', {
@@ -2112,12 +1469,15 @@ async function validateClinicScheduleAndCapacity(clinicId, appointmentDate, excl
   const [startH, startM] = shiftStart.split(':').map(Number);
   const [endH, endM] = shiftEnd.split(':').map(Number);
   const startMins = startH * 60 + (startM || 0);
-  const endMins = endH * 60 + (endM || 0);
+  const isEndOfDay = (endH === 23 && (endM === 59 || endM === undefined)) || endH === 24;
+  const endMins = isEndOfDay ? 1439 : endH * 60 + (endM !== undefined ? endM : 0);
 
-  if (apptMins < startMins || apptMins >= endMins) {
+  if (apptMins < startMins || (isEndOfDay ? apptMins > 1439 : apptMins >= endMins)) {
     const formatTime12 = (timeStr) => {
+      if (!timeStr) return '';
+      if (timeStr === '23:59') return '11:59 م';
       const [h, m] = timeStr.split(':').map(Number);
-      const period = h >= 12 ? 'م' : 'ص';
+      const period = (h >= 12 && h < 24) ? 'م' : 'ص';
       const h12 = h % 12 || 12;
       return `${String(h12).padStart(2, '0')}:${String(m || 0).padStart(2, '0')} ${period}`;
     };
@@ -2356,8 +1716,7 @@ app.post('/api/patients/:id/visits', auth, async (req, res, next) => {
     const patient = await Patient.findById(req.params.id);
     if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
 
-    const cost = Number(req.body.cost ?? req.body.amount ?? 0);
-    const amount = Number(req.body.amount || 0);
+    const price = Number(req.body.price ?? 0);
 
     const visit = await Visit.create({
       title: req.body.title,
@@ -2365,18 +1724,16 @@ app.post('/api/patients/:id/visits', auth, async (req, res, next) => {
       treatmentPlan: req.body.treatmentPlan || '',
       clinicalNotes: req.body.clinicalNotes || '',
       notes: req.body.diagnosis || req.body.notes || '',
-      financialNotes: req.body.financialNotes || (cost > amount ? `متبقي من الكشف: ${cost - amount} ج` : 'تم السداد بالكامل'), // ملاحظات الحسابات
       clinic: req.body.clinic,
       status: req.body.status || 'مكتمل',
-      cost,
-      amount,
+      price,
       patient: patient._id,
       createdBy: req.admin.id
     });
 
     createNotification({
       title: 'تسجيل كشف جديد',
-      message: `تم تسجيل كشف (${visit.title}) للمريض "${patient.fullName}" بقيمة ${cost || amount} ج.`,
+      message: `تم تسجيل كشف (${visit.title}) للمريض "${patient.fullName}" بقيمة ${price} ج.`,
       type: 'billing',
       link: `/patient-profile/${patient._id}`,
       createdBy: req.admin.id,
@@ -2396,7 +1753,7 @@ app.put('/api/visits/:id', auth, async (req, res) => {
       return res.status(400).json({ message: 'معرف الزيارة غير صحيح.' });
     }
 
-    const { title, diagnosis, treatmentPlan, clinicalNotes, notes, financialNotes, cost, amount } = req.body;
+    const { title, diagnosis, treatmentPlan, clinicalNotes, notes, price } = req.body;
 
     const updatedVisit = await Visit.findByIdAndUpdate(
       id,
@@ -2407,9 +1764,7 @@ app.put('/api/visits/:id', auth, async (req, res) => {
           treatmentPlan: treatmentPlan !== undefined ? treatmentPlan : '',
           clinicalNotes: clinicalNotes !== undefined ? clinicalNotes : '',
           notes: diagnosis !== undefined ? diagnosis : (notes !== undefined ? notes : ''),
-          financialNotes: financialNotes !== undefined ? financialNotes : '', // ملاحظات التعاملات المالية فقط
-          cost: Number(cost || 0),
-          amount: Number(amount || 0)
+          price: Number(price || 0)
         }
       },
       { new: true, runValidators: false }
@@ -2452,148 +1807,9 @@ app.put('/api/visits/:id/medical-record', auth, doctor, async (req, res) => {
   }
 });
 
-// سداد مديونية الجلسات السابقة (توثيق السداد في خانة المال وملاحظات الحسابات فقط)
-app.post('/api/patients/:id/pay-debt', auth, async (req, res, next) => {
-  try {
-    let payment = Number(req.body.amount) || 0;
-    if (payment <= 0) return res.status(400).json({ message: 'يرجى إدخال مبلغ صحيح.' });
-
-    const visits = await Visit.find({ patient: req.params.id }).sort({ visitDate: 1, createdAt: 1 });
-    const today = new Date().toLocaleDateString('ar-EG');
-    
-    const initialAmount = Number(req.body.amount) || 0;
-    for (const v of visits) {
-      const cost = Number(v.cost ?? v.amount ?? 0);
-      const paid = Number(v.amount || 0);
-      const remaining = Math.max(0, cost - paid);
-
-      if (remaining > 0 && payment > 0) {
-        const payForThis = Math.min(remaining, payment);
-
-        v.amount = paid + payForThis;
-
-        // يتم توثيق العملية حصرياً داخل ملاحظات المال دون لمس التشخيص
-        const paymentEntry = `تم سداد ${payForThis} ج بتاريخ ${today}`;
-        v.financialNotes = v.financialNotes
-          ? `${v.financialNotes} | ${paymentEntry}`
-          : paymentEntry;
-
-        await v.save();
-        payment -= payForThis;
-      }
-    }
-
-    Patient.findById(req.params.id).select('fullName').then((pat) => {
-      createNotification({
-        title: 'سداد مديونية مريض',
-        message: `تم سداد دفعة مالية بقيمة ${initialAmount} ج لحساب المريض "${pat?.fullName || 'غير محدد'}".`,
-        type: 'billing',
-        link: `/patient-profile/${req.params.id}`,
-        createdBy: req.admin.id,
-      }).catch((err) => console.error('Notification error:', err));
-    }).catch(() => {});
-
-    res.json({ message: 'تم تسوية وتحديث الحسابات بنجاح.' });
-  } catch (error) { 
-    next(error); 
-  }
-});
-
-// ── استعلام مديونيات المرضى (المبالغ المتبقية على المرضى من الكشوفات) ──
-app.get('/api/debts/patients', auth, async (req, res, next) => {
-  try {
-    const search = req.query.search?.trim();
-
-    // جلب الكشوف التي فيها التكلفة أكبر من المدفوع
-    const visits = await Visit.find({
-      $expr: { $gt: [{ $ifNull: ['$cost', 0] }, { $ifNull: ['$amount', 0] }] }
-    })
-      .populate('patient', 'fullName phone nationalId age gender')
-      .populate('clinic', 'name')
-      .sort({ visitDate: -1, createdAt: -1 });
-
-    const patientMap = new Map();
-    let totalDebt = 0;
-
-    for (const v of visits) {
-      if (!v.patient) continue;
-      const cost = Number(v.cost || 0);
-      const paid = Number(v.amount || 0);
-      const remaining = Math.max(0, cost - paid);
-      if (remaining <= 0) continue;
-
-      const pid = String(v.patient._id);
-      if (!patientMap.has(pid)) {
-        patientMap.set(pid, {
-          patient: v.patient,
-          clinic: v.clinic,
-          totalCost: 0,
-          totalPaid: 0,
-          totalRemaining: 0,
-          lastVisitDate: v.visitDate || v.createdAt,
-          visits: []
-        });
-      }
-
-      const pData = patientMap.get(pid);
-      pData.totalCost += cost;
-      pData.totalPaid += paid;
-      pData.totalRemaining += remaining;
-      pData.visits.push({
-        _id: v._id,
-        title: v.title,
-        cost,
-        paid,
-        remaining,
-        visitDate: v.visitDate || v.createdAt,
-        financialNotes: v.financialNotes
-      });
-      totalDebt += remaining;
-    }
-
-    let result = Array.from(patientMap.values());
-
-    if (search) {
-      const s = search.toLowerCase();
-      result = result.filter(item => 
-        item.patient?.fullName?.toLowerCase().includes(s) ||
-        item.patient?.phone?.includes(s) ||
-        item.patient?.nationalId?.includes(s)
-      );
-    }
-
-    // فرز تنازلي حسب إجمالي المتبقي (الأعلى أولاً)
-    result.sort((a, b) => b.totalRemaining - a.totalRemaining);
-
-    res.json({
-      totalDebt,
-      patientCount: patientMap.size,
-      patients: result
-    });
-  } catch (error) {
-    next(error);
-  }
-});
-
 // ── إحصائيات عامة لكافة الأموال والمديونيات الخارجية ──
 app.get('/api/debts/overview', auth, async (req, res, next) => {
   try {
-    const visits = await Visit.find({
-      $expr: { $gt: [{ $ifNull: ['$cost', 0] }, { $ifNull: ['$amount', 0] }] }
-    });
-
-    let patientsDebt = 0;
-    const indebtedPatientIds = new Set();
-    for (const v of visits) {
-      const cost = Number(v.cost || 0);
-      const paid = Number(v.amount || 0);
-      const remaining = Math.max(0, cost - paid);
-      if (remaining > 0) {
-        patientsDebt += remaining;
-        if (v.patient) indebtedPatientIds.add(String(v.patient));
-      }
-    }
-
     const externalDebts = await ExternalDebt.find();
     let externalReceivables = 0;
     let externalPayables = 0;
@@ -2610,15 +1826,12 @@ app.get('/api/debts/overview', auth, async (req, res, next) => {
       }
     }
 
-    const totalOwedToDoctor = patientsDebt + externalReceivables;
-    const netPosition = totalOwedToDoctor - externalPayables;
+    const netPosition = externalReceivables - externalPayables;
 
     res.json({
-      patientsDebt,
-      indebtedPatientsCount: indebtedPatientIds.size,
       externalReceivables,
       externalPayables,
-      totalOwedToDoctor,
+      totalOwedToDoctor: externalReceivables,
       netPosition,
       externalCount: externalDebts.length
     });
@@ -2766,10 +1979,10 @@ app.get('/api/finance/checkup-summary', auth, async (req, res, next) => {
     if (req.query.checkupType?.trim()) match.title = req.query.checkupType.trim();
     const rows = await Visit.aggregate([
       { $match: match },
-      { $group: { _id: '$title', visits: { $sum: 1 }, people: { $addToSet: '$patient' }, revenue: { $sum: '$amount' }, totalCost: { $sum: '$cost' } } },
+      { $group: { _id: '$title', visits: { $sum: 1 }, people: { $addToSet: '$patient' }, revenue: { $sum: '$price' }, totalPrice: { $sum: '$price' } } },
       { $sort: { revenue: -1, _id: 1 } },
     ]);
-    res.json(rows.map((row) => ({ name: row._id || 'غير محدد', visits: row.visits, people: row.people.length, revenue: row.revenue, totalCost: row.totalCost })));
+    res.json(rows.map((row) => ({ name: row._id || 'غير محدد', visits: row.visits, people: row.people.length, revenue: row.revenue, totalPrice: row.totalPrice })));
   } catch (error) { next(error); }
 });
 
@@ -2780,9 +1993,9 @@ app.get('/api/dashboard', auth, async (req, res, next) => {
     const [visits, clinics, totals, patientIds, byCheckupType] = await Promise.all([
       Visit.countDocuments(visitMatch), 
       Clinic.find({ active: true }).sort({ name: 1 }), 
-      Visit.aggregate([{ $match: visitMatch }, { $group: { _id: '$clinic', income: { $sum: '$amount' }, visits: { $sum: 1 } } }]),
+      Visit.aggregate([{ $match: visitMatch }, { $group: { _id: '$clinic', income: { $sum: '$price' }, visits: { $sum: 1 } } }]),
       Visit.distinct('patient', visitMatch),
-      Visit.aggregate([{ $match: visitMatch }, { $group: { _id: '$title', revenue: { $sum: '$amount' }, visits: { $sum: 1 }, patients: { $addToSet: '$patient' } } }, { $sort: { revenue: -1 } }])
+      Visit.aggregate([{ $match: visitMatch }, { $group: { _id: '$title', revenue: { $sum: '$price' }, visits: { $sum: 1 }, patients: { $addToSet: '$patient' } } }, { $sort: { revenue: -1 } }])
     ]); 
     const map = new Map(totals.map((v) => [String(v._id), v])); 
     const totalIncome = totals.reduce((sum, v) => sum + v.income, 0); 
@@ -2921,9 +2134,9 @@ app.get('/api/reports', auth, async (req, res, next) => {
       { $unwind: '$patient' }
     ]; 
     const [byClinic, byCheckupType, summary] = await Promise.all([
-      Visit.aggregate([...pipeline, { $group: { _id: '$clinic', revenue: { $sum: '$amount' }, visitors: { $sum: 1 } } }]), 
-      Visit.aggregate([...pipeline, { $group: { _id: '$title', revenue: { $sum: '$amount' }, totalCost: { $sum: '$cost' }, visits: { $sum: 1 }, patients: { $addToSet: '$patient' } } }]),
-      Visit.aggregate([...pipeline, { $group: { _id: null, revenue: { $sum: '$amount' }, visitors: { $sum: 1 }, averagePayment: { $avg: '$amount' } } }]), 
+      Visit.aggregate([...pipeline, { $group: { _id: '$clinic', revenue: { $sum: '$price' }, visitors: { $sum: 1 } } }]),
+      Visit.aggregate([...pipeline, { $group: { _id: '$title', revenue: { $sum: '$price' }, totalPrice: { $sum: '$price' }, visits: { $sum: 1 }, patients: { $addToSet: '$patient' } } }]),
+      Visit.aggregate([...pipeline, { $group: { _id: null, revenue: { $sum: '$price' }, visitors: { $sum: 1 }, averagePrice: { $avg: '$price' } } }]),
     ]); 
     const clinics = await Clinic.find({ active: true }); 
     const map = new Map(byClinic.map((v) => [String(v._id), v])); 
@@ -2931,8 +2144,8 @@ app.get('/api/reports', auth, async (req, res, next) => {
     const visibleTypes = selectedCheckupType ? [selectedCheckupType] : byCheckupType.map((item) => item._id).filter(Boolean).sort((a, b) => a.localeCompare(b, 'ar'));
     res.json({
       rows: clinics.map((c) => ({ id: c._id, name: c.name, location: c.location, checkupType: selectedCheckupType || 'كل أنواع الكشف', revenue: map.get(String(c._id))?.revenue || 0, visitors: map.get(String(c._id))?.visitors || 0 })),
-      typeRows: visibleTypes.map((type) => { const item = typeMetrics.get(type); return { id: type, name: type, people: item?.patients?.length || 0, visits: item?.visits || 0, revenue: item?.revenue || 0, totalCost: item?.totalCost || 0 }; }),
-      summary: summary[0] || { revenue: 0, visitors: 0, averagePayment: 0 },
+      typeRows: visibleTypes.map((type) => { const item = typeMetrics.get(type); return { id: type, name: type, people: item?.patients?.length || 0, visits: item?.visits || 0, revenue: item?.revenue || 0, totalPrice: item?.totalPrice || 0 }; }),
+      summary: summary[0] || { revenue: 0, visitors: 0, averagePrice: 0 },
     });
   } catch (error) {
     next(error);
@@ -3173,25 +2386,45 @@ async function seedInitialData() {
   }
 }
 
+// Process-level safety handlers to prevent unexpected server crashes
+process.on('unhandledRejection', (reason, promise) => {
+  console.error('[Unhandled Rejection at]:', promise, 'reason:', reason);
+});
+
+process.on('uncaughtException', (err) => {
+  console.error('[Uncaught Exception]:', err);
+});
+
 // Local server startup only; Vercel imports the Express app as a function handler.
 if (process.env.NODE_ENV !== 'production' && !process.env.VERCEL) {
   if (!process.env.MONGODB_URI || !process.env.JWT_SECRET) {
     console.warn('تنبيه: تأكد من ضبط MONGODB_URI و JWT_SECRET في ملف .env');
   }
 
+  // Start HTTP server immediately to satisfy Vite Proxy and prevent ECONNREFUSED/503 during cold boot
+  const server = app.listen(port, '0.0.0.0', () => {
+    console.log(`API running at http://localhost:${port}`);
+  });
+
+  server.on('error', (err) => {
+    if (err.code === 'EADDRINUSE') {
+      console.error(`[Server Error] Port ${port} is already in use.`);
+    } else {
+      console.error('[Server Error]:', err);
+    }
+  });
+
   connectToDatabase()
     .then(async () => {
+      console.log('[MongoDB] Connected successfully.');
       await seedInitialData();
       // Start periodic background purge (every 15 minutes) for expired appointments
       setInterval(() => {
         purgeExpiredAppointments().catch((e) => console.error('[Periodic Purge Error]:', e.message));
       }, 15 * 60 * 1000);
-
-      app.listen(port, () => console.log(`API running at http://localhost:${port}`));
     })
     .catch((e) => {
       console.error(`تعذر الاتصال بـ MongoDB Atlas عند بدء التشغيل المحلي: ${e.message}`);
-      app.listen(port, () => console.log(`API running at http://localhost:${port} (Waiting for MongoDB connection...)`));
     });
 }
 

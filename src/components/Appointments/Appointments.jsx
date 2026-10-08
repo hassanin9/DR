@@ -50,7 +50,7 @@ import {
 
 /* ─── Signature Medical Blue Gradient ─── */
 const SIGNATURE_GRADIENT =
-  "linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)";
+  "linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)";
 
 /* ─── Pagination Limit ─── */
 const PAGE_SIZE = 10;
@@ -85,25 +85,48 @@ const ARABIC_MONTHS = [
   "ديسمبر",
 ];
 
-/* ─── Date Helpers ─── */
+/* ─── Date & Time Helpers ─── */
 const toLocalDateOnly = (date = new Date()) => cairoDateKey(date);
 
 const formatTime12 = (timeStr) => {
   if (!timeStr) return "";
+  if (timeStr === "23:59") return "11:59 PM";
   const [hStr, mStr] = timeStr.split(":");
-  const h = parseInt(hStr, 10);
+  let h = parseInt(hStr, 10);
   const m = parseInt(mStr || "0", 10);
   if (isNaN(h)) return timeStr;
-  const period = h >= 12 ? "م" : "ص";
+  const period = h >= 12 && h < 24 ? "PM" : "AM";
   const h12 = h % 12 || 12;
   return `${String(h12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${period}`;
 };
 
+const formatStartTime12 = (rawTime) => {
+  if (!rawTime) return "";
+  const startPart = String(rawTime).split("-")[0].trim();
+  const timeMatch = startPart.match(/(\d{1,2}):(\d{2})/);
+  if (!timeMatch) return startPart;
+
+  let hours = parseInt(timeMatch[1], 10);
+  const minutes = timeMatch[2];
+  const period = hours >= 12 && hours < 24 ? "PM" : "AM";
+
+  hours = hours % 12 || 12;
+  const formattedHours = String(hours).padStart(2, "0");
+  return `${formattedHours}:${minutes} ${period}`;
+};
+
 const formatShiftHour = (timeStr) => {
-  const hour = parseInt(timeStr?.split(":")[0], 10);
+  if (!timeStr) return "";
+  if (timeStr === "23:59") return "11:59 PM";
+  const [hStr, mStr] = timeStr.split(":");
+  const hour = parseInt(hStr, 10);
+  const min = parseInt(mStr || "0", 10);
   if (isNaN(hour)) return timeStr || "";
-  const period = hour >= 12 ? "م" : "ص";
-  return `${String(hour % 12 || 12).padStart(2, "0")} ${period}`;
+  const period = hour >= 12 && hour < 24 ? "PM" : "AM";
+  const h12 = hour % 12 || 12;
+  return min > 0
+    ? `${String(h12).padStart(2, "0")}:${String(min).padStart(2, "0")} ${period}`
+    : `${String(h12).padStart(2, "0")}:00 ${period}`;
 };
 
 function getInitials(name) {
@@ -163,7 +186,6 @@ export default function Appointments() {
     window.addEventListener("sidebarCollapseChange", handleCollapseChange);
     window.addEventListener("storage", handleCollapseChange);
 
-    // MutationObserver to track class changes on App.jsx layout wrapper
     const mainWrapper = document.querySelector("main")?.parentElement;
     let observer = null;
     if (mainWrapper) {
@@ -221,8 +243,8 @@ export default function Appointments() {
   const [showScheduleModal, setShowScheduleModal] = useState(false);
   const [editingClinicId, setEditingClinicId] = useState("");
   const [editingWorkDays, setEditingWorkDays] = useState([0, 1, 2, 3, 4, 6]);
-  const [editingShiftStart, setEditingShiftStart] = useState("16:00");
-  const [editingShiftEnd, setEditingShiftEnd] = useState("22:00");
+  const [editingShiftStart, setEditingShiftStart] = useState("00:00");
+  const [editingShiftEnd, setEditingShiftEnd] = useState("23:59");
   const [editingCasesPerHour, setEditingCasesPerHour] = useState(4);
   const [savingSchedule, setSavingSchedule] = useState(false);
   const [scheduleModalNotice, setScheduleModalNotice] = useState("");
@@ -278,8 +300,8 @@ export default function Appointments() {
             Array.isArray(c.workDays) && c.workDays.length > 0
               ? c.workDays
               : [0, 1, 2, 3, 4, 6],
-          shiftStart: c.shiftStart || "16:00",
-          shiftEnd: c.shiftEnd || "22:00",
+          shiftStart: c.shiftStart || "00:00",
+          shiftEnd: c.shiftEnd || "23:59",
           casesPerHour: c.casesPerHour || 4,
         });
       }
@@ -298,8 +320,8 @@ export default function Appointments() {
             doctorOnDuty: `د. استشاري العيادة`,
             phone: "",
             workDays: c.workDays || [0, 1, 2, 3, 4, 6],
-            shiftStart: c.shiftStart || "16:00",
-            shiftEnd: c.shiftEnd || "22:00",
+            shiftStart: c.shiftStart || "00:00",
+            shiftEnd: c.shiftEnd || "23:59",
             casesPerHour: c.casesPerHour || 4,
           });
         }
@@ -324,8 +346,8 @@ export default function Appointments() {
         specialty: "طب عام واستشارات",
         doctorOnDuty: "د. طبيب الاستقبال المناوب",
         workDays: [0, 1, 2, 3, 4, 6],
-        shiftStart: "16:00",
-        shiftEnd: "22:00",
+        shiftStart: "00:00",
+        shiftEnd: "23:59",
         casesPerHour: 4,
       }
     );
@@ -336,9 +358,14 @@ export default function Appointments() {
     const capacities = {};
 
     availableClinics.forEach((clinic) => {
-      const [sH = 16] = (clinic.shiftStart || "16:00").split(":").map(Number);
-      const [eH = 22] = (clinic.shiftEnd || "22:00").split(":").map(Number);
-      const shiftHours = Math.max(1, eH - sH);
+      const [sH = 0] = (clinic.shiftStart || "00:00").split(":").map(Number);
+      const [eH = 24] = (clinic.shiftEnd || "23:59").split(":").map(Number);
+      const effectiveEnd =
+        eH === 23 &&
+        (clinic.shiftEnd === "23:59" || clinic.shiftEnd?.endsWith(":59"))
+          ? 24
+          : eH;
+      const shiftHours = Math.max(1, effectiveEnd - sH);
       const totalDaily = shiftHours * (clinic.casesPerHour || 4);
 
       const todayBooked = appointments.filter((a) => {
@@ -409,7 +436,6 @@ export default function Appointments() {
     }
 
     const dayOfWeek = cairoCalendarWeekday(bookingDate);
-
     const workDays = activeFormClinic.workDays || [0, 1, 2, 3, 4, 6];
     const isOff = !workDays.includes(dayOfWeek);
 
@@ -428,12 +454,16 @@ export default function Appointments() {
       };
     }
 
-    const shiftStart = activeFormClinic.shiftStart || "16:00";
-    const shiftEnd = activeFormClinic.shiftEnd || "22:00";
+    const shiftStart = activeFormClinic.shiftStart || "00:00";
+    const shiftEnd = activeFormClinic.shiftEnd || "23:59";
     const casesPerHour = Math.max(1, activeFormClinic.casesPerHour || 4);
 
-    const [startH] = shiftStart.split(":").map(Number);
-    const [endH] = shiftEnd.split(":").map(Number);
+    const [startH = 0] = shiftStart.split(":").map(Number);
+    const [endH = 24] = shiftEnd.split(":").map(Number);
+    const effectiveEndH =
+      endH === 23 && (shiftEnd === "23:59" || shiftEnd?.endsWith(":59"))
+        ? 24
+        : endH;
 
     const dateAppts = appointments.filter((appt) => {
       if (appt.status === "ملغي") return false;
@@ -460,10 +490,11 @@ export default function Appointments() {
     let totalCapacity = 0;
     const blocks = [];
 
-    for (let h = startH; h < endH; h++) {
+    for (let h = startH; h < effectiveEndH; h++) {
       totalCapacity += casesPerHour;
       const windowStartStr = `${String(h).padStart(2, "0")}:00`;
-      const windowEndStr = `${String(h + 1).padStart(2, "0")}:00`;
+      const nextH = h + 1 === 24 ? 0 : h + 1;
+      const windowEndStr = `${String(nextH).padStart(2, "0")}:00`;
 
       const apptsInHour = dateAppts.filter((appt) => {
         const apptHour = cairoParts(appt.appointmentAt).hour;
@@ -479,7 +510,8 @@ export default function Appointments() {
         const startMins = Math.min(59, s * subSlotInterval);
         const endMins = Math.min(60, (s + 1) * subSlotInterval);
         const slotStart = `${String(h).padStart(2, "0")}:${String(startMins).padStart(2, "0")}`;
-        const slotEnd = `${String(endMins === 60 ? h + 1 : h).padStart(2, "0")}:${String(
+        const endHour = endMins === 60 ? (h + 1 === 24 ? 0 : h + 1) : h;
+        const slotEnd = `${String(endHour).padStart(2, "0")}:${String(
           endMins === 60 ? 0 : endMins,
         ).padStart(2, "0")}`;
 
@@ -491,7 +523,10 @@ export default function Appointments() {
         let isTimePast = false;
         if (bookingDate === todayKey) {
           const now = new Date();
-          const slotDateTime = cairoDateTimeToDate(bookingDate, `${slotStart}:00`);
+          const slotDateTime = cairoDateTimeToDate(
+            bookingDate,
+            `${slotStart}:00`,
+          );
           if (slotDateTime <= now) {
             isTimePast = true;
           }
@@ -507,7 +542,7 @@ export default function Appointments() {
         });
       }
 
-      const isMorning = h < 15;
+      const isMorning = h < 12;
 
       blocks.push({
         hour: h,
@@ -601,9 +636,15 @@ export default function Appointments() {
     const todayKeyStr = todayKey;
     const dayOfWeek = cairoCalendarWeekday(todayKeyStr);
     const diffToSaturday = (dayOfWeek + 1) % 7;
-    const activeSaturdayKeyStr = cairoAddCalendarDays(todayKeyStr, -diffToSaturday);
+    const activeSaturdayKeyStr = cairoAddCalendarDays(
+      todayKeyStr,
+      -diffToSaturday,
+    );
     const activeFridayKeyStr = cairoAddCalendarDays(activeSaturdayKeyStr, 6);
-    const targetSaturdayKeyStr = cairoAddCalendarDays(activeSaturdayKeyStr, weekOffset * 7);
+    const targetSaturdayKeyStr = cairoAddCalendarDays(
+      activeSaturdayKeyStr,
+      weekOffset * 7,
+    );
     const targetFridayKeyStr = cairoAddCalendarDays(targetSaturdayKeyStr, 6);
 
     const workDays = activeFormClinic.workDays || [0, 1, 2, 3, 4, 6];
@@ -801,7 +842,7 @@ export default function Appointments() {
 
       playSuccessSound().catch(() => {});
       setFormSuccessMessage(
-        `تم تأكيد الموعد بنجاح الساعة ${formatTime12(selectedTimeSlot)}!`,
+        `تم تأكيد الموعد بنجاح الساعة ${formatStartTime12(selectedTimeSlot)}!`,
       );
 
       setSelectedPatient(null);
@@ -857,8 +898,8 @@ export default function Appointments() {
         : "";
     setEditingClinicId(targetId);
     setEditingWorkDays(clinic.workDays || [0, 1, 2, 3, 4, 6]);
-    setEditingShiftStart(clinic.shiftStart || "16:00");
-    setEditingShiftEnd(clinic.shiftEnd || "22:00");
+    setEditingShiftStart(clinic.shiftStart || "00:00");
+    setEditingShiftEnd(clinic.shiftEnd || "23:59");
     setEditingCasesPerHour(clinic.casesPerHour || 4);
     setScheduleModalNotice("");
     setShowScheduleModal(true);
@@ -869,8 +910,8 @@ export default function Appointments() {
     const target = clinics.find((c) => String(c._id) === String(clinicId));
     if (target) {
       setEditingWorkDays(target.workDays || [0, 1, 2, 3, 4, 6]);
-      setEditingShiftStart(target.shiftStart || "16:00");
-      setEditingShiftEnd(target.shiftEnd || "22:00");
+      setEditingShiftStart(target.shiftStart || "00:00");
+      setEditingShiftEnd(target.shiftEnd || "23:59");
       setEditingCasesPerHour(target.casesPerHour || 4);
     }
   };
@@ -1144,146 +1185,161 @@ export default function Appointments() {
                   </div>
                 </div>
 
-                {/* Slot Matrix */}
-                <div>
-                  <div className="flex items-center justify-between mb-2">
-                    <div className="flex items-center gap-1.5">
-                      <Clock3 size={14} className="text-sky-600" />
-                      <h3 className="text-xs font-black text-slate-800">
-                        الفترات المتاحة ({bookingDate})
-                      </h3>
-                    </div>
+               {/* Slot Matrix */}
+<div>
+  <div className="flex items-center justify-between mb-2">
+    <div className="flex items-center gap-1.5">
+      <Clock3 size={14} className="text-sky-600" />
+      <h3 className="text-xs font-black text-slate-800">
+        الفترات المتاحة ({bookingDate})
+      </h3>
+    </div>
 
-                    <span className="text-[10.5px] font-bold text-slate-500">
-                      حجز <b className="text-sky-700">{dateTotalBooked}</b> من
-                      أصل <b className="text-slate-800">{dateTotalCapacity}</b>{" "}
-                      موعد
-                    </span>
-                  </div>
+    <span className="text-[10.5px] font-bold text-slate-500">
+      {loading ? (
+        <span className="text-sky-600 animate-pulse">جارٍ البحث...</span>
+      ) : (
+        <>
+          حجز <b className="text-sky-700">{dateTotalBooked}</b> من أصل{" "}
+          <b className="text-slate-800">{dateTotalCapacity}</b> موعد
+        </>
+      )}
+    </span>
+  </div>
 
-                  {isOffDay ? (
-                    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-rose-200 bg-rose-50/50 p-6 text-center">
-                      <CalendarX size={24} className="text-rose-500" />
-                      <h4 className="mt-1.5 text-xs font-black text-rose-900">
-                        العيادة في عطلة بهذا اليوم
-                      </h4>
-                      <p className="mt-0.5 text-[10.5px] text-rose-700">
-                        أيام العمل المتاحة: ({activeDayNames})
-                      </p>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          const nextWorking = getNextAvailableWorkingDate(
-                            bookingDate,
-                            activeFormClinic.workDays || [0, 1, 2, 3, 4, 6],
-                          );
-                          setBookingDate(nextWorking);
-                        }}
-                        className="mt-2.5 inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-black text-white shadow-xs"
-                        style={{ background: SIGNATURE_GRADIENT }}
-                      >
-                        <ArrowUpRight size={12} />
-                        <span>الانتقال لأول يوم عمل قادم</span>
-                      </button>
-                    </div>
-                  ) : (
-                    <div className="space-y-2 max-h-[280px] overflow-y-auto pr-0.5 pl-0.5 scrollbar-thin">
-                      {hourBlocks.map((block) => (
-                        <div
-                          key={block.hour}
-                          className="rounded-xl border border-slate-200/80 bg-slate-50/40 p-2 sm:p-2.5 space-y-1.5"
-                        >
-                          <div className="flex items-center justify-between text-xs font-black">
-                            <div className="flex items-center gap-1.5">
-                              
-                              <span className="text-slate-800 text-[11px]">
-                                {block.label}
-                              </span>
-                            </div>
+  {/* حالة 1: جاري التحميل من قاعدة البيانات */}
+  {loading ? (
+    <div className="flex flex-col items-center justify-center rounded-2xl border border-slate-200/90 bg-white p-8 text-center shadow-xs">
+      <RefreshCw size={24} className="animate-spin text-sky-600" />
+      <h4 className="mt-2 text-xs font-black text-slate-800">
+        جارٍ البحث عن المواعيد المتاحة...
+      </h4>
+      <p className="mt-0.5 text-[10.5px] text-slate-400">
+        يتم الآن جلب جدول العيادة وحساب السعة من قاعدة البيانات
+      </p>
+    </div>
+  ) : isOffDay ? (
+    /* حالة 2: يوم عطلة */
+    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-rose-200 bg-rose-50/50 p-6 text-center">
+      <CalendarX size={24} className="text-rose-500" />
+      <h4 className="mt-1.5 text-xs font-black text-rose-900">
+        العيادة في عطلة بهذا اليوم
+      </h4>
+      <p className="mt-0.5 text-[10.5px] text-rose-700">
+        أيام العمل المتاحة: ({activeDayNames})
+      </p>
+      <button
+        type="button"
+        onClick={() => {
+          const nextWorking = getNextAvailableWorkingDate(
+            bookingDate,
+            activeFormClinic.workDays || [0, 1, 2, 3, 4, 6]
+          );
+          setBookingDate(nextWorking);
+        }}
+        className="mt-2.5 inline-flex items-center gap-1 rounded-xl px-3 py-1.5 text-xs font-black text-white shadow-xs"
+        style={{ background: SIGNATURE_GRADIENT }}
+      >
+        <ArrowUpRight size={12} />
+        <span>الانتقال لأول يوم عمل قادم</span>
+      </button>
+    </div>
+  ) : hourBlocks.length === 0 ? (
+    /* حالة 3: لا توجد ساعات مخصصة */
+    <div className="flex flex-col items-center justify-center rounded-xl border border-dashed border-slate-200 bg-white p-6 text-center">
+      <Clock size={22} className="text-slate-400" />
+      <h4 className="mt-1 text-xs font-bold text-slate-700">
+        لا توجد فترات عمل محددة لهذا اليوم
+      </h4>
+    </div>
+  ) : (
+    /* حالة 4: عرض المواعيد الحقيقية بعد اكتمال التحميل */
+    <div className="rounded-2xl border border-slate-200/90 bg-white p-2.5 sm:p-3 shadow-xs">
+      <div className="flex items-center justify-between pb-2.5 mb-2 border-b border-slate-100 text-[11px] text-slate-500 font-medium">
+        <span className="font-bold text-slate-700">
+          أوقات الفترات (بدء الكشف)
+        </span>
+        <div className="flex items-center gap-3">
+          <span className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-emerald-500" />
+            متاح
+          </span>
+          <span className="flex items-center gap-1.5">
+            <span className="w-2 h-2 rounded-full bg-slate-300" />
+            غير متاح
+          </span>
+        </div>
+      </div>
 
-                            <span
-                              className={`rounded-full px-2 py-0.2 text-[9.5px] font-bold border ${
-                                block.isHourFull
-                                  ? "bg-slate-200 text-slate-600 border-slate-300"
-                                  : "bg-emerald-50 text-emerald-700 border-emerald-200"
-                              }`}
-                            >
-                              {block.isHourFull
-                                ? "مكتمل"
-                                : `متبقي ${block.remaining}`}
-                            </span>
-                          </div>
+      <div className="space-y-1.5 max-h-[330px] overflow-y-auto pl-1 pr-1 scrollbar-thin">
+        {hourBlocks.map((block, index) => {
+          const isEven = index % 2 === 0;
+          const rowBg = isEven ? "bg-white" : "bg-gray-100";
 
-                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
-                            {block.slots.map((slot) => {
-                              const isSelected = selectedTimeSlot === slot.time;
-                              const isConflict = slot.isConflicted;
-                              const isPastTime = slot.isTimePast;
-                              const isDisabled = isConflict || isPastTime;
+          return (
+            <div
+              key={block.hour}
+              className={`p-2.5 rounded-xl border border-slate-200/70 ${rowBg} flex flex-col md:flex-row md:items-center gap-2.5 transition-colors`}
+            >
+              <div className="md:w-28 shrink-0 flex items-center justify-between md:flex-col md:items-start md:justify-center">
+                <span className="text-xs font-black text-slate-800 tracking-tight">
+                  {block.label}
+                </span>
+                <span
+                  className={`text-[10px] font-semibold ${
+                    block.isHourFull ? "text-slate-400" : "text-emerald-600"
+                  }`}
+                >
+                  {block.isHourFull
+                    ? "مكتمل"
+                    : `${block.remaining} متبقي`}
+                </span>
+              </div>
 
-                              return (
-                                <button
-                                  key={slot.time}
-                                  type="button"
-                                  disabled={isDisabled}
-                                  onClick={() => {
-                                    setSelectedTimeSlot(slot.time);
-                                    setSelectedSlotEndTime(slot.endTime);
-                                    setFormErrorMessage("");
-                                  }}
-                                  className={`flex items-center justify-between p-2 rounded-xl border text-[11px] font-black transition-all ${
-                                    isSelected
-                                      ? "text-white shadow-xs border-sky-400 ring-2 ring-sky-300"
-                                      : isDisabled
-                                        ? "bg-slate-100 text-slate-400 border-slate-200/70 cursor-not-allowed opacity-60"
-                                        : "bg-white text-slate-800 hover:border-sky-300 hover:bg-sky-50/40 border-slate-200/80 shadow-2xs"
-                                  }`}
-                                  style={
-                                    isSelected
-                                      ? { background: SIGNATURE_GRADIENT }
-                                      : {}
-                                  }
-                                >
-                                  <div className="flex items-center gap-1.5">
-                                    <Clock
-                                      size={12}
-                                      className={
-                                        isSelected
-                                          ? "text-white"
-                                          : isDisabled
-                                            ? "text-slate-400"
-                                            : "text-sky-600"
-                                      }
-                                    />
-                                    <span>{slot.label}</span>
-                                  </div>
+              <div className="grid grid-cols-3 sm:grid-cols-6 gap-1.5 flex-1">
+                {block.slots.map((slot) => {
+                  const isSelected = selectedTimeSlot === slot.time;
+                  const isConflict = slot.isConflicted;
+                  const isPastTime = slot.isTimePast;
+                  const isDisabled = isConflict || isPastTime;
 
-                                  {isSelected ? (
-                                    <span className="text-[9.5px] bg-white/20 px-1.5 py-0.2 rounded text-white">
-                                      محدد
-                                    </span>
-                                  ) : isConflict ? (
-                                    <span className="text-[9.5px] bg-slate-200 text-slate-600 px-1.5 py-0.2 rounded">
-                                      محجوز
-                                    </span>
-                                  ) : isPastTime ? (
-                                    <span className="text-[9.5px] bg-slate-200 text-slate-500 px-1.5 py-0.2 rounded">
-                                      مضى
-                                    </span>
-                                  ) : (
-                                    <span className="text-[9.5px] bg-emerald-50 text-emerald-700 px-1.5 py-0.2 rounded border border-emerald-200">
-                                      متاح
-                                    </span>
-                                  )}
-                                </button>
-                              );
-                            })}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
+                  const displayTime = formatStartTime12(
+                    slot.time || slot.label
+                  );
+
+                  return (
+                    <button
+                      key={slot.time}
+                      type="button"
+                      disabled={isDisabled}
+                      onClick={() => {
+                        setSelectedTimeSlot(slot.time);
+                        setSelectedSlotEndTime(slot.endTime);
+                        setFormErrorMessage("");
+                      }}
+                      className={`h-9 px-1 rounded-lg text-[11px] font-bold transition-all flex items-center justify-center ${
+                        isSelected
+                          ? "text-white shadow-xs ring-2 ring-sky-300 ring-offset-1 scale-[1.02]"
+                          : isDisabled
+                          ? "bg-slate-100/70 text-slate-300 border border-transparent cursor-not-allowed line-through"
+                          : "bg-white text-slate-700 border border-slate-200 hover:border-sky-400 hover:bg-sky-50/70 hover:text-sky-700 active:scale-95 shadow-2xs"
+                      }`}
+                      style={
+                        isSelected ? { background: SIGNATURE_GRADIENT } : {}
+                      }
+                    >
+                      {displayTime}
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  )}
+</div>
               </div>
             </div>
 
@@ -1452,13 +1508,20 @@ export default function Appointments() {
                           </p>
                           <p className="mt-0.5 text-[10px] text-rose-700">
                             بتاريخ:{" "}
-                            {cairoDateFormatter(existingPatientBooking.appointmentAt, {
-                              day: "numeric",
-                              month: "short",
-                              year: "numeric",
-                            })}{" "}
+                            {cairoDateFormatter(
+                              existingPatientBooking.appointmentAt,
+                              {
+                                day: "numeric",
+                                month: "short",
+                                year: "numeric",
+                              },
+                            )}{" "}
                             الساعة{" "}
-                            {formatTime12(cairoTimeFormatter(existingPatientBooking.appointmentAt))}
+                            {formatTime12(
+                              cairoTimeFormatter(
+                                existingPatientBooking.appointmentAt,
+                              ),
+                            )}
                           </p>
                         </div>
                       </div>
@@ -1515,7 +1578,7 @@ export default function Appointments() {
                         <span className="text-slate-500">التوقيت:</span>
                         <span className="font-bold text-emerald-700">
                           {selectedTimeSlot
-                            ? formatTime12(selectedTimeSlot)
+                            ? formatStartTime12(selectedTimeSlot)
                             : "لم يحدد"}
                         </span>
                       </div>
@@ -1545,7 +1608,7 @@ export default function Appointments() {
                         <CheckCircle2 size={15} />
                         <span>
                           {selectedTimeSlot
-                            ? `تأكيد الموعد (${formatTime12(selectedTimeSlot)})`
+                            ? `تأكيد الموعد (${formatStartTime12(selectedTimeSlot)})`
                             : "حدد موعداً أولاً"}
                         </span>
                       </>
@@ -1558,7 +1621,7 @@ export default function Appointments() {
 
           {/* ── Schedule Agenda Table ── */}
           <div
-            className="rounded-2xl border border-slate-200/80 bg-white/95 p-3.5 sm:p-5 shadow-sm backdrop-blur-md space-y-3.5"
+            className="rounded-2xl border border-slate-200/80 bg-white/95 mb-20 p-3.5 sm:p-5 shadow-sm backdrop-blur-md space-y-3.5"
             id="printable-schedule"
           >
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2.5 border-b border-slate-100 pb-2.5">
@@ -1656,7 +1719,9 @@ export default function Appointments() {
                   <tbody className="divide-y divide-slate-100 font-bold">
                     {paginatedScheduleAppointments.map((appt, idx) => {
                       const apptDate = new Date(appt.appointmentAt);
-                      const timeFormatted = cairoTimeFormatter(apptDate);
+                      const timeFormatted = formatTime12(
+                        cairoTimeFormatter(apptDate),
+                      );
                       const dateFormatted = cairoDateFormatter(apptDate, {
                         day: "numeric",
                         month: "short",
@@ -1915,307 +1980,337 @@ export default function Appointments() {
       </aside>
 
       {/* ════════════ ADMIN SCHEDULE CONFIG MODAL ════════════ */}
-     <AnimatePresence>
-  {showScheduleModal && (
-    <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/60 backdrop-blur-md overflow-y-auto"
-      dir="rtl"
-    >
-      <motion.div
-        initial={{ opacity: 0 }}
-        animate={{ opacity: 1 }}
-        exit={{ opacity: 0 }}
-        onClick={() => !savingSchedule && setShowScheduleModal(false)}
-        className="fixed inset-0"
-      />
-
-      <motion.div
-        initial={{ opacity: 0, scale: 0.95, y: 16 }}
-        animate={{ opacity: 1, scale: 1, y: 0 }}
-        exit={{ opacity: 0, scale: 0.95, y: 16 }}
-        transition={{ type: "spring", damping: 26, stiffness: 320 }}
-        className="relative z-10 w-full max-w-4xl overflow-hidden rounded-[28px] sm:rounded-[36px] border border-white/80 bg-white/95 shadow-2xl shadow-slate-950/20 backdrop-blur-2xl my-6 flex flex-col max-h-[92vh]"
-      >
-        {/* ── Modal Header ── */}
-        <div className="flex items-center justify-between border-b border-slate-100 bg-gradient-to-r from-slate-50/90 via-sky-50/30 to-slate-50/90 px-6 py-4 sm:px-7 sm:py-5 shrink-0">
-          <div className="flex items-center gap-3">
-            <span
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white shadow-xs"
-              style={{ background: SIGNATURE_GRADIENT }}
-            >
-              <Settings2 size={20} />
-            </span>
-            <div>
-              <h2 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
-                إعدادات جدول وسعة الاستقبال
-              </h2>
-              <p className="text-xs font-semibold text-slate-400 mt-0.5">
-                تحديد مواعيد العمل الرسمية، ورديات الأطباء، وسقف الحالات في الساعة
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowScheduleModal(false)}
-            disabled={savingSchedule}
-            className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition active:scale-95 shadow-2xs disabled:opacity-40"
-            title="إغلاق"
+      <AnimatePresence>
+        {showScheduleModal && (
+          <div
+            className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-6 bg-slate-950/60 backdrop-blur-md overflow-y-auto"
+            dir="rtl"
           >
-            <X size={16} />
-          </button>
-        </div>
-
-        {/* ── Notification Banner ── */}
-        <AnimatePresence>
-          {scheduleModalNotice && (
             <motion.div
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-              className="px-6 pt-3 sm:px-7 shrink-0"
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              exit={{ opacity: 0 }}
+              onClick={() => !savingSchedule && setShowScheduleModal(false)}
+              className="fixed inset-0"
+            />
+
+            <motion.div
+              initial={{ opacity: 0, scale: 0.95, y: 16 }}
+              animate={{ opacity: 1, scale: 1, y: 0 }}
+              exit={{ opacity: 0, scale: 0.95, y: 16 }}
+              transition={{ type: "spring", damping: 26, stiffness: 320 }}
+              className="relative z-10 w-full max-w-4xl overflow-hidden rounded-[28px] sm:rounded-[36px] border border-white/80 bg-white/95 shadow-2xl shadow-slate-950/20 backdrop-blur-2xl my-6 flex flex-col max-h-[92vh]"
             >
-              <div
-                className={`flex items-center gap-2 rounded-2xl p-3 text-xs font-black shadow-2xs ${
-                  scheduleModalNotice.includes("بنجاح")
-                    ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
-                    : "border border-rose-200 bg-rose-50 text-rose-800"
-                }`}
-              >
-                <Sparkles size={15} className="shrink-0" />
-                <span>{scheduleModalNotice}</span>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
-
-        {/* ── Modal Form Body (Wide Two-Column Grid) ── */}
-        <form
-          onSubmit={handleSaveScheduleSettings}
-          className="flex-1 overflow-y-auto p-6 sm:p-7 space-y-5"
-        >
-          <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
-            {/* ════ Left Side (Column 1 - 6): Clinic & Days ════ */}
-            <div className="lg:col-span-6 space-y-4">
-              {/* Target Clinic Card */}
-              <div className="rounded-3xl border border-slate-200/80 bg-slate-50/60 p-4 sm:p-5 space-y-2 shadow-2xs">
-                <label className="flex items-center gap-1.5 text-xs font-black text-slate-800">
-                  <Building2 size={15} className="text-sky-600" />
-                  <span>العيادة المستهدفة بالجدول</span>
-                </label>
-                <select
-                  value={editingClinicId}
-                  onChange={(e) => handleModalClinicChange(e.target.value)}
-                  className="h-11 w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-xs font-black text-slate-800 outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-100 shadow-2xs"
-                >
-                  {clinics.map((c) => (
-                    <option key={c._id} value={c._id}>
-                      {c.name} {c.specialty ? `— (${c.specialty})` : ""}
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              {/* Working Days Card */}
-              <div className="rounded-3xl border border-slate-200/80 bg-slate-50/60 p-4 sm:p-5 space-y-3 shadow-2xs">
-                <div className="flex items-center justify-between">
-                  <label className="flex items-center gap-1.5 text-xs font-black text-slate-800">
-                    <Calendar size={15} className="text-sky-600" />
-                    <span>أيام الاستقبال المعتمدة</span>
-                  </label>
-                  <div className="flex items-center gap-2 text-[11px]">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setEditingWorkDays(DAYS_OF_WEEK.map((d) => d.id))
-                      }
-                      className="font-black text-sky-600 hover:underline"
-                    >
-                      طوال الأسبوع
-                    </button>
-                    <span className="text-slate-300">•</span>
-                    <button
-                      type="button"
-                      onClick={() => setEditingWorkDays([0, 1, 2, 3, 4, 6])}
-                      className="font-black text-slate-600 hover:underline"
-                    >
-                      السبت - الخميس
-                    </button>
-                  </div>
-                </div>
-
-                <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5 pt-1">
-                  {DAYS_OF_WEEK.map((day) => {
-                    const isActive = editingWorkDays.includes(day.id);
-                    return (
-                      <button
-                        key={day.id}
-                        type="button"
-                        onClick={() => {
-                          setEditingWorkDays((prev) =>
-                            isActive
-                              ? prev.filter((id) => id !== day.id)
-                              : [...prev, day.id]
-                          );
-                        }}
-                        className={`flex flex-col items-center justify-center py-2.5 rounded-2xl border text-xs font-black transition-all active:scale-95 ${
-                          isActive
-                            ? "border-sky-600 bg-sky-600 text-white shadow-xs"
-                            : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
-                        }`}
-                      >
-                        <span
-                          className={`text-[9px] font-bold ${
-                            isActive ? "text-sky-100" : "text-slate-400"
-                          }`}
-                        >
-                          {day.short}
-                        </span>
-                        <span className="mt-0.5 text-xs">
-                          {day.label}
-                        </span>
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-            </div>
-
-            {/* ════ Right Side (Column 7 - 12): Hours & Capacity ════ */}
-            <div className="lg:col-span-6 space-y-4">
-              {/* Daily Shift Working Hours Card */}
-              <div className="rounded-3xl border border-slate-200/80 bg-slate-50/60 p-4 sm:p-5 space-y-3 shadow-2xs">
-                <label className="flex items-center gap-1.5 text-xs font-black text-slate-800">
-                  <Clock size={15} className="text-sky-600" />
-                  <span>ساعات العمل اليومية (الوردية)</span>
-                </label>
-
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <span className="mb-1 block text-[11px] font-black text-slate-500">
-                      بداية الوردية
-                    </span>
-                    <select
-                      required
-                      value={editingShiftStart.split(":")[0]}
-                      onChange={(e) =>
-                        setEditingShiftStart(`${e.target.value}:00`)
-                      }
-                      className="h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-xs font-black text-slate-800 outline-none transition focus:border-sky-500 shadow-2xs"
-                    >
-                      {HOURS_OF_DAY.map((hour) => (
-                        <option key={hour} value={hour}>
-                          {formatShiftHour(`${hour}:00`)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-
-                  <div>
-                    <span className="mb-1 block text-[11px] font-black text-slate-500">
-                      نهاية الوردية
-                    </span>
-                    <select
-                      required
-                      value={editingShiftEnd.split(":")[0]}
-                      onChange={(e) =>
-                        setEditingShiftEnd(`${e.target.value}:00`)
-                      }
-                      className="h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-xs font-black text-slate-800 outline-none transition focus:border-sky-500 shadow-2xs"
-                    >
-                      {HOURS_OF_DAY.map((hour) => (
-                        <option key={hour} value={hour}>
-                          {formatShiftHour(`${hour}:00`)}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              </div>
-
-              {/* Hourly Capacity Card */}
-              <div className="rounded-3xl border border-slate-200/80 bg-slate-50/60 p-4 sm:p-5 space-y-3 shadow-2xs">
-                <div className="flex items-center justify-between">
-                  <label className="flex items-center gap-1.5 text-xs font-black text-slate-800">
-                    <Users size={15} className="text-sky-600" />
-                    <span>سعة الحالات في الساعة</span>
-                  </label>
-                  <span className="rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-black text-sky-800">
-                    ~ {Math.floor(60 / Math.max(1, editingCasesPerHour))} دقيقة / كشف
+              {/* ── Modal Header ── */}
+              <div className="flex items-center justify-between border-b border-slate-100 bg-gradient-to-r from-slate-50/90 via-sky-50/30 to-slate-50/90 px-6 py-4 sm:px-7 sm:py-5 shrink-0">
+                <div className="flex items-center gap-3">
+                  <span
+                    className="flex h-11 w-11 shrink-0 items-center justify-center rounded-2xl text-white shadow-xs"
+                    style={{ background: SIGNATURE_GRADIENT }}
+                  >
+                    <Settings2 size={20} />
                   </span>
+                  <div>
+                    <h2 className="text-base sm:text-lg font-black text-slate-900 tracking-tight">
+                      إعدادات جدول وسعة الاستقبال
+                    </h2>
+                    <p className="text-xs font-semibold text-slate-400 mt-0.5">
+                      تحديد مواعيد العمل الرسمية، ورديات الأطباء، وسقف الحالات في الساعة
+                    </p>
+                  </div>
                 </div>
 
-                <div className="flex items-center gap-2 pt-1">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setEditingCasesPerHour((prev) => Math.max(1, prev - 1))
-                    }
-                    disabled={editingCasesPerHour <= 1}
-                    className="flex h-11 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-700 shadow-2xs hover:bg-slate-100 active:scale-95 disabled:opacity-40 transition"
-                  >
-                    <Minus size={16} />
-                  </button>
+                <button
+                  type="button"
+                  onClick={() => setShowScheduleModal(false)}
+                  disabled={savingSchedule}
+                  className="flex h-9 w-9 items-center justify-center rounded-xl border border-slate-200 bg-white text-slate-400 hover:text-slate-700 hover:bg-slate-50 transition active:scale-95 shadow-2xs disabled:opacity-40"
+                  title="إغلاق"
+                >
+                  <X size={16} />
+                </button>
+              </div>
 
-                  <div className="flex h-11 flex-1 items-center justify-center rounded-2xl border border-slate-200 bg-white px-4 shadow-inner">
-                    <span className="text-lg font-black text-slate-900 font-mono">
-                      {editingCasesPerHour}
-                    </span>
-                    <span className="text-xs font-bold text-slate-500 mr-2">
-                      حالات لكل ساعة
-                    </span>
+              {/* ── Notification Banner ── */}
+              <AnimatePresence>
+                {scheduleModalNotice && (
+                  <motion.div
+                    initial={{ opacity: 0, height: 0 }}
+                    animate={{ opacity: 1, height: "auto" }}
+                    exit={{ opacity: 0, height: 0 }}
+                    className="px-6 pt-3 sm:px-7 shrink-0"
+                  >
+                    <div
+                      className={`flex items-center gap-2 rounded-2xl p-3 text-xs font-black shadow-2xs ${
+                        scheduleModalNotice.includes("بنجاح")
+                          ? "border border-emerald-200 bg-emerald-50 text-emerald-800"
+                          : "border border-rose-200 bg-rose-50 text-rose-800"
+                      }`}
+                    >
+                      <Sparkles size={15} className="shrink-0" />
+                      <span>{scheduleModalNotice}</span>
+                    </div>
+                  </motion.div>
+                )}
+              </AnimatePresence>
+
+              {/* ── Modal Form Body (Wide Two-Column Grid) ── */}
+              <form
+                onSubmit={handleSaveScheduleSettings}
+                className="flex-1 overflow-y-auto p-6 sm:p-7 space-y-5"
+              >
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                  {/* ════ Left Side (Column 1 - 6): Clinic & Days ════ */}
+                  <div className="lg:col-span-6 space-y-4">
+                    {/* Target Clinic Card */}
+                    <div className="rounded-3xl border border-slate-200/80 bg-slate-50/60 p-4 sm:p-5 space-y-2 shadow-2xs">
+                      <label className="flex items-center gap-1.5 text-xs font-black text-slate-800">
+                        <Building2 size={15} className="text-sky-600" />
+                        <span>العيادة المستهدفة بالجدول</span>
+                      </label>
+                      <select
+                        value={editingClinicId}
+                        onChange={(e) =>
+                          handleModalClinicChange(e.target.value)
+                        }
+                        className="h-11 w-full rounded-2xl border border-slate-200 bg-white px-3.5 text-xs font-black text-slate-800 outline-none transition focus:border-sky-500 focus:ring-2 focus:ring-sky-100 shadow-2xs"
+                      >
+                        {clinics.map((c) => (
+                          <option key={c._id} value={c._id}>
+                            {c.name} {c.specialty ? `— (${c.specialty})` : ""}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+
+                    {/* Working Days Card */}
+                    <div className="rounded-3xl border border-slate-200/80 bg-slate-50/60 p-4 sm:p-5 space-y-3 shadow-2xs">
+                      <div className="flex items-center justify-between">
+                        <label className="flex items-center gap-1.5 text-xs font-black text-slate-800">
+                          <Calendar size={15} className="text-sky-600" />
+                          <span>أيام الاستقبال المعتمدة</span>
+                        </label>
+                        <div className="flex items-center gap-2 text-[11px]">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingWorkDays(DAYS_OF_WEEK.map((d) => d.id))
+                            }
+                            className="font-black text-sky-600 hover:underline"
+                          >
+                            طوال الأسبوع
+                          </button>
+                          <span className="text-slate-300">•</span>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingWorkDays([0, 1, 2, 3, 4, 6])
+                            }
+                            className="font-black text-slate-600 hover:underline"
+                          >
+                            السبت - الخميس
+                          </button>
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-4 sm:grid-cols-7 gap-1.5 pt-1">
+                        {DAYS_OF_WEEK.map((day) => {
+                          const isActive = editingWorkDays.includes(day.id);
+                          return (
+                            <button
+                              key={day.id}
+                              type="button"
+                              onClick={() => {
+                                setEditingWorkDays((prev) =>
+                                  isActive
+                                    ? prev.filter((id) => id !== day.id)
+                                    : [...prev, day.id],
+                                );
+                              }}
+                              className={`flex flex-col items-center justify-center py-2.5 rounded-2xl border text-xs font-black transition-all active:scale-95 ${
+                                isActive
+                                  ? "border-sky-600 bg-sky-600 text-white shadow-xs"
+                                  : "border-slate-200 bg-white text-slate-600 hover:border-slate-300 hover:bg-slate-50"
+                              }`}
+                            >
+                              <span
+                                className={`text-[9px] font-bold ${
+                                  isActive ? "text-sky-100" : "text-slate-400"
+                                }`}
+                              >
+                                {day.short}
+                              </span>
+                              <span className="mt-0.5 text-xs">
+                                {day.label}
+                              </span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
                   </div>
 
+                  {/* ════ Right Side (Column 7 - 12): Hours & Capacity ════ */}
+                  <div className="lg:col-span-6 space-y-4">
+                    {/* Daily Shift Working Hours Card */}
+                    <div className="rounded-3xl border border-slate-200/80 bg-slate-50/60 p-4 sm:p-5 space-y-3 shadow-2xs">
+                      <label className="flex items-center gap-1.5 text-xs font-black text-slate-800">
+                        <Clock size={15} className="text-sky-600" />
+                        <span>ساعات العمل اليومية (الوردية)</span>
+                      </label>
+
+                      <div className="grid grid-cols-2 gap-3">
+                        <div>
+                          <span className="mb-1 block text-[11px] font-black text-slate-500">
+                            بداية الوردية
+                          </span>
+                          <select
+                            required
+                            value={
+                              editingShiftStart
+                                ? `${editingShiftStart.split(":")[0].padStart(2, "0")}:00`
+                                : "00:00"
+                            }
+                            onChange={(e) =>
+                              setEditingShiftStart(e.target.value)
+                            }
+                            className="h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-xs font-black text-slate-800 outline-none transition focus:border-sky-500 shadow-2xs"
+                          >
+                            {HOURS_OF_DAY.map((hour) => (
+                              <option key={hour} value={`${hour}:00`}>
+                                {formatShiftHour(`${hour}:00`)}{" "}
+                                {hour === "00" ? "(بداية اليوم)" : ""}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div>
+                          <span className="mb-1 block text-[11px] font-black text-slate-500">
+                            نهاية الوردية
+                          </span>
+                          <select
+                            required
+                            value={
+                              editingShiftEnd === "23:59"
+                                ? "23:59"
+                                : editingShiftEnd?.split(":")[0]
+                                  ? `${editingShiftEnd.split(":")[0].padStart(2, "0")}:00`
+                                  : "23:59"
+                            }
+                            onChange={(e) =>
+                              setEditingShiftEnd(e.target.value)
+                            }
+                            className="h-11 w-full rounded-2xl border border-slate-200 bg-white px-3 text-xs font-black text-slate-800 outline-none transition focus:border-sky-500 shadow-2xs"
+                          >
+                            {HOURS_OF_DAY.map((hour) => {
+                              const hNum = parseInt(hour, 10);
+                              if (hNum === 0) return null;
+                              return (
+                                <option key={hour} value={`${hour}:00`}>
+                                  {formatShiftHour(`${hour}:00`)}
+                                </option>
+                              );
+                            })}
+                            <option value="23:59">
+                              11:59 PM (نهاية اليوم)
+                            </option>
+                          </select>
+                        </div>
+                      </div>
+                    </div>
+
+                    {/* Hourly Capacity Card */}
+                    <div className="rounded-3xl border border-slate-200/80 bg-slate-50/60 p-4 sm:p-5 space-y-3 shadow-2xs">
+                      <div className="flex items-center justify-between">
+                        <label className="flex items-center gap-1.5 text-xs font-black text-slate-800">
+                          <Users size={15} className="text-sky-600" />
+                          <span>سعة الحالات في الساعة</span>
+                        </label>
+                        <span className="rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1 text-[11px] font-black text-sky-800">
+                          ~{" "}
+                          {Math.floor(
+                            60 / Math.max(1, editingCasesPerHour),
+                          )}{" "}
+                          دقيقة / كشف
+                        </span>
+                      </div>
+
+                      <div className="flex items-center gap-2 pt-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingCasesPerHour((prev) =>
+                              Math.max(1, prev - 1),
+                            )
+                          }
+                          disabled={editingCasesPerHour <= 1}
+                          className="flex h-11 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-700 shadow-2xs hover:bg-slate-100 active:scale-95 disabled:opacity-40 transition"
+                        >
+                          <Minus size={16} />
+                        </button>
+
+                        <div className="flex h-11 flex-1 items-center justify-center rounded-2xl border border-slate-200 bg-white px-4 shadow-inner">
+                          <span className="text-lg font-black text-slate-900 font-mono">
+                            {editingCasesPerHour}
+                          </span>
+                          <span className="text-xs font-bold text-slate-500 mr-2">
+                            حالات لكل ساعة
+                          </span>
+                        </div>
+
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setEditingCasesPerHour((prev) =>
+                              Math.min(60, prev + 1),
+                            )
+                          }
+                          disabled={editingCasesPerHour >= 60}
+                          className="flex h-11 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-700 shadow-2xs hover:bg-slate-100 active:scale-95 disabled:opacity-40 transition"
+                        >
+                          <Plus size={16} />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* ── Modal Action Controls ── */}
+                <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
                   <button
                     type="button"
-                    onClick={() =>
-                      setEditingCasesPerHour((prev) => Math.min(60, prev + 1))
-                    }
-                    disabled={editingCasesPerHour >= 60}
-                    className="flex h-11 w-12 items-center justify-center rounded-2xl border border-slate-200 bg-white text-slate-700 shadow-2xs hover:bg-slate-100 active:scale-95 disabled:opacity-40 transition"
+                    onClick={() => setShowScheduleModal(false)}
+                    disabled={savingSchedule}
+                    className="h-11 rounded-2xl border border-slate-200 bg-white px-6 text-xs font-black text-slate-700 hover:bg-slate-100 transition shadow-2xs"
                   >
-                    <Plus size={16} />
+                    إلغاء
+                  </button>
+
+                  <button
+                    type="submit"
+                    disabled={savingSchedule || editingWorkDays.length === 0}
+                    className="inline-flex h-11 items-center gap-2 rounded-2xl px-7 text-xs font-black text-white shadow-sm transition active:scale-95 disabled:opacity-40"
+                    style={{ background: SIGNATURE_GRADIENT }}
+                  >
+                    {savingSchedule ? (
+                      <>
+                        <RefreshCw size={15} className="animate-spin" />
+                        <span>جارٍ الحفظ...</span>
+                      </>
+                    ) : (
+                      <>
+                        <Check size={16} />
+                        <span>حفظ التعديلات</span>
+                      </>
+                    )}
                   </button>
                 </div>
-              </div>
-            </div>
+              </form>
+            </motion.div>
           </div>
-
-          {/* ── Fixed / Bottom Action Controls ── */}
-          <div className="flex items-center justify-end gap-3 pt-4 border-t border-slate-100">
-            <button
-              type="button"
-              onClick={() => setShowScheduleModal(false)}
-              disabled={savingSchedule}
-              className="h-11 rounded-2xl border border-slate-200 bg-white px-6 text-xs font-black text-slate-700 hover:bg-slate-100 transition shadow-2xs"
-            >
-              إلغاء
-            </button>
-
-            <button
-              type="submit"
-              disabled={savingSchedule || editingWorkDays.length === 0}
-              className="inline-flex h-11 items-center gap-2 rounded-2xl px-7 text-xs font-black text-white shadow-sm transition active:scale-95 disabled:opacity-40"
-              style={{ background: SIGNATURE_GRADIENT }}
-            >
-              {savingSchedule ? (
-                <>
-                  <RefreshCw size={15} className="animate-spin" />
-                  <span>جارٍ الحفظ...</span>
-                </>
-              ) : (
-                <>
-                  <Check size={16} />
-                  <span>حفظ التعديلات</span>
-                </>
-              )}
-            </button>
-          </div>
-        </form>
-      </motion.div>
-    </div>
-  )}
-</AnimatePresence>
+        )}
+      </AnimatePresence>
 
       {/* ── Delete Confirmation Modal ── */}
       <AnimatePresence>

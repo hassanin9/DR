@@ -46,13 +46,13 @@ export function cairoDateFormatter(value, options = {}) {
   }).format(new Date(value));
 }
 
-export function cairoTimeFormatter(value, options = {}) {
-  return new Intl.DateTimeFormat("ar-EG", {
-    timeZone: APPOINTMENT_TIME_ZONE,
-    hour: "2-digit",
-    minute: "2-digit",
-    ...options,
-  }).format(new Date(value));
+export function cairoTimeFormatter(value) {
+  const parts = cairoParts(value);
+  const h = parts.hour;
+  const m = parts.minute;
+  const period = (h >= 12 && h < 24) ? "م" : "ص";
+  const h12 = h % 12 || 12;
+  return `${String(h12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${period}`;
 }
 
 // Date-only calendar arithmetic is performed in UTC so it cannot depend on the visitor's runtime timezone.

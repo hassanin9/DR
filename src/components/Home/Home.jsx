@@ -79,7 +79,7 @@ function EmptyState({ icon: Icon, title, description, actionText, actionLink }) 
           to={actionLink}
           className="inline-flex items-center gap-2 rounded-xl px-5 py-2.5 text-sm font-bold text-white shadow-md transition-all hover:brightness-105"
           style={{
-            background: 'linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)'
+            background: 'linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)'
           }}
         >
           <span>{actionText}</span>
@@ -159,7 +159,7 @@ function QuickAction({ title, subtitle, icon: Icon, link, onClick, gradient = fa
           gradient
             ? {
                 background:
-                  'linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)'
+                  'linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)'
               }
             : {}
         }

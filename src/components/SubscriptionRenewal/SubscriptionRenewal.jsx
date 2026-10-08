@@ -22,7 +22,7 @@ import { playSuccessSound } from '../../utils/audio';
 
 /* ─── Signature Clinical Gradient ─── */
 const SIGNATURE_GRADIENT =
-  'linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)';
+  'linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)';
 
 export default function SubscriptionRenewal() {
   const navigate = useNavigate();
@@ -110,7 +110,7 @@ export default function SubscriptionRenewal() {
       >
         {/* ── Header: Brand Badge & Status ── */}
         <div className="flex flex-col items-center text-center">
-          <div className="relative mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-sky-600 via-blue-600 to-indigo-700 text-white shadow-lg shadow-sky-600/25">
+          <div className="relative mb-3 flex h-14 w-14 items-center justify-center rounded-2xl bg-gradient-to-tr from-primary-800 via-primary-600 to-primary-500 text-white shadow-lg shadow-sky-600/25">
             <KeyRound size={26} strokeWidth={2.2} />
             <span className="absolute -top-1 -right-1 flex h-3.5 w-3.5">
               <span

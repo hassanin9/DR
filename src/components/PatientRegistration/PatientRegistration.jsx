@@ -248,7 +248,7 @@ export default function PatientRegistration() {
             <div
               className="flex h-9 w-9 items-center justify-center rounded-xl text-white shadow-md shadow-sky-900/10"
               style={{
-                background: 'linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)'
+                background: 'linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)'
               }}
             >
               <User className="h-4 w-4" />
@@ -372,7 +372,7 @@ export default function PatientRegistration() {
               disabled={loading}
               className="inline-flex items-center justify-center gap-2 rounded-xl px-8 py-3 text-sm font-bold text-white shadow-md shadow-sky-900/15 transition-all hover:brightness-105 disabled:opacity-60"
               style={{
-                background: 'linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)'
+                background: 'linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)'
               }}
             >
               {loading ? (

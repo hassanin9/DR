@@ -50,7 +50,7 @@ import {
 
 /* ─── Signature Medical Blue Gradient ─── */
 const SIGNATURE_GRADIENT =
-  "linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)";
+  "linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)";
 
 /* ─── Arabic Days of Week Constants (Saturday to Friday Cycle) ─── */
 const DAYS_OF_WEEK = [
@@ -87,11 +87,12 @@ const toLocalDateOnly = (date = new Date()) => cairoDateKey(date);
 
 const formatTime12 = (timeStr) => {
   if (!timeStr) return "";
+  if (timeStr === "23:59") return "11:59 م";
   const [hStr, mStr] = timeStr.split(":");
-  const h = parseInt(hStr, 10);
+  let h = parseInt(hStr, 10);
   const m = parseInt(mStr || "0", 10);
   if (isNaN(h)) return timeStr;
-  const period = h >= 12 ? "م" : "ص";
+  const period = (h >= 12 && h < 24) ? "م" : "ص";
   const h12 = h % 12 || 12;
   return `${String(h12).padStart(2, "0")}:${String(m).padStart(2, "0")} ${period}`;
 };
@@ -373,8 +374,8 @@ export default function Booking() {
         location: "المركز الطبي الرئيسي",
         doctorName: "د. طبيب العيادة المناوب",
         workDays: [0, 1, 2, 3, 4, 6],
-        shiftStart: "16:00",
-        shiftEnd: "22:00",
+        shiftStart: "00:00",
+        shiftEnd: "23:59",
         casesPerHour: 4,
       }
     );
@@ -488,12 +489,13 @@ export default function Booking() {
       };
     }
 
-    const shiftStart = activeClinic.shiftStart || "16:00";
-    const shiftEnd = activeClinic.shiftEnd || "22:00";
+    const shiftStart = activeClinic.shiftStart || "00:00";
+    const shiftEnd = activeClinic.shiftEnd || "23:59";
     const casesPerHour = Math.max(1, activeClinic.casesPerHour || 4);
 
-    const [startH] = shiftStart.split(":").map(Number);
-    const [endH] = shiftEnd.split(":").map(Number);
+    const [startH = 0] = shiftStart.split(":").map(Number);
+    const [endH = 24] = shiftEnd.split(":").map(Number);
+    const effectiveEndH = (endH === 23 && (shiftEnd === "23:59" || shiftEnd?.endsWith(":59"))) ? 24 : endH;
 
     const dateAppts = appointments.filter((appt) => {
       if (appt.status === "ملغي") return false;
@@ -523,9 +525,10 @@ export default function Booking() {
     const subSlotInterval = Math.floor(60 / casesPerHour);
     const blocks = [];
 
-    for (let h = startH; h < endH; h++) {
+    for (let h = startH; h < effectiveEndH; h++) {
       const windowStartStr = `${String(h).padStart(2, "0")}:00`;
-      const windowEndStr = `${String(h + 1).padStart(2, "0")}:00`;
+      const nextH = h + 1 === 24 ? 0 : h + 1;
+      const windowEndStr = `${String(nextH).padStart(2, "0")}:00`;
 
       const apptsInHour = dateAppts.filter((appt) => {
         const apptHour = cairoParts(appt.appointmentAt).hour;
@@ -542,7 +545,8 @@ export default function Booking() {
         const startMins = Math.min(59, s * subSlotInterval);
         const endMins = Math.min(60, (s + 1) * subSlotInterval);
         const slotStart = `${String(h).padStart(2, "0")}:${String(startMins).padStart(2, "0")}`;
-        const slotEnd = `${String(endMins === 60 ? h + 1 : h).padStart(2, "0")}:${String(
+        const endHour = endMins === 60 ? (h + 1 === 24 ? 0 : h + 1) : h;
+        const slotEnd = `${String(endHour).padStart(2, "0")}:${String(
           endMins === 60 ? 0 : endMins,
         ).padStart(2, "0")}`;
 

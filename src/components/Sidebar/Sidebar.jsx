@@ -1,10 +1,14 @@
-import { useContext, useEffect, useRef } from 'react';
-import { NavLink } from 'react-router-dom';
-import { AnimatePresence, motion } from 'framer-motion';
-import { AuthContext } from '../../AuthProvider';
-import { SubscriptionContext } from '../../SubscriptionProvider';
-import { useSidebarStats, formatBadgeCount } from '../../useSidebarStats';
-import { isDocpointOrDoctor, hasAccess, getEffectiveRole } from '../../utils/auth';
+import { useContext, useEffect, useRef } from "react";
+import { NavLink } from "react-router-dom";
+import { AnimatePresence, motion } from "framer-motion";
+import { AuthContext } from "../../AuthProvider";
+import { SubscriptionContext } from "../../SubscriptionProvider";
+import { useSidebarStats, formatBadgeCount } from "../../useSidebarStats";
+import {
+  isDocpointOrDoctor,
+  hasAccess,
+  getEffectiveRole,
+} from "../../utils/auth";
 import {
   BarChart3,
   CalendarDays,
@@ -19,47 +23,72 @@ import {
   UserCog,
   UserPlus,
   Users,
-  Wallet,
   X,
   ArrowUpRight,
-} from 'lucide-react';
+} from "lucide-react";
 
-/* ─── Navigation Configuration with Live Stat Keys ─── */
+/* ─── Navigation Configuration with Burgundy Palette Badges ─── */
 const NAV_SECTIONS = [
   {
-    id: 'navigation',
-    label: 'NAVIGATION',
+    id: "navigation",
+    label: "NAVIGATION",
     items: [
-      { name: 'لوحة التحكم', path: '/', icon: LayoutDashboard },
-      { name: 'الحجوزات والمواعيد', path: '/appointments', icon: CalendarDays, statKey: 'appointments', badgeColor: '#F9CB6C' },
-      { name: 'سجل وملفات المرضى', path: '/search', icon: Users, statKey: 'patients', badgeColor: '#38C698' },
-      { name: 'تسجيل مريض جديد', path: '/register', icon: UserPlus },
+      { name: "لوحة التحكم", path: "/", icon: LayoutDashboard },
+      {
+        name: "الحجوزات والمواعيد",
+        path: "/appointments",
+        icon: CalendarDays,
+        statKey: "appointments",
+        badgeColor: "#d04d6d", // عنابي فاتح مميز (Primary 500)
+      },
+      {
+        name: "سجل وملفات المرضى",
+        path: "/search",
+        icon: Users,
+        statKey: "patients",
+        badgeColor: "#b83253", // عنابي ملكي حيوي (Primary 600)
+      },
+      { name: "تسجيل مريض جديد", path: "/register", icon: UserPlus },
     ],
   },
 
   {
-    id: 'management',
-    label: 'MANAGEMENT',
+    id: "management",
+    label: "MANAGEMENT",
     items: [
-      { name: 'لوحة الحسابات والمالية', path: '/finance', icon: CreditCard, restricted: true },
-      { name: 'الإحصائيات ', path: '/reports', icon: BarChart3, statKey: 'reports', badgeColor: '#3B66F5', restricted: true },
-      { name: 'المديونيات والأموال', path: '/Indebtedness', icon: Wallet, statKey: 'debts', badgeColor: '#FBA774', restricted: true },
-      { name: 'إعدادات العيادة', path: '/settings', icon: Settings, restricted: true },
+      {
+        name: "لوحة الحسابات والمالية",
+        path: "/finance",
+        icon: CreditCard,
+        restricted: true,
+      },
+      {
+        name: "الإحصائيات ",
+        path: "/reports",
+        icon: BarChart3,
+        statKey: "reports",
+        badgeColor: "#992341", // عنابي كلاسيكي عالي التباين (Primary 700)
+        restricted: true,
+      },
+      {
+        name: "إعدادات العيادة",
+        path: "/settings",
+        icon: Settings,
+        restricted: true,
+      },
     ],
   },
   {
-    id: 'dev',
-    label: 'DEVELOPER',
+    id: "dev",
+    label: "DEVELOPER",
     devOnly: true,
-    items: [
-      { name: 'Developer Console', path: '/developer', icon: Terminal },
-    ],
+    items: [{ name: "Developer Console", path: "/developer", icon: Terminal }],
   },
 ];
 
 /* ─── Helper Functions ─── */
 function getInitials(name) {
-  if (!name) return '؟';
+  if (!name) return "؟";
   const parts = name.trim().split(/\s+/);
   return parts.length >= 2 ? parts[0][0] + parts[1][0] : parts[0].slice(0, 2);
 }
@@ -70,7 +99,7 @@ function NavItem({
   path,
   icon: Icon,
   statKey,
-  badgeColor = '#3B66F5',
+  badgeColor = "#b83253",
   collapsed,
   onClose,
   stats,
@@ -79,19 +108,24 @@ function NavItem({
   const rawCount = statKey ? stats[statKey] : null;
   const formattedBadge = statKey ? formatBadgeCount(rawCount) : null;
   const hasBadge = Boolean(formattedBadge);
-  const isLoading = statsLoading && Boolean(statKey) && (rawCount === null || rawCount === undefined);
+  const isLoading =
+    statsLoading &&
+    Boolean(statKey) &&
+    (rawCount === null || rawCount === undefined);
 
   return (
     <NavLink
-      end={path === '/'}
+      end={path === "/"}
       to={path}
       onClick={onClose}
       title={name}
       className={({ isActive }) =>
-        `group relative flex items-center rounded-2xl py-2.5 transition-all duration-200 select-none ${collapsed ? 'justify-center px-2' : 'gap-3.5 px-3.5'
-        } ${isActive
-          ? 'font-bold text-slate-900 bg-slate-100/80 shadow-2xs'
-          : 'font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-900'
+        `group relative flex items-center rounded-2xl py-2.5 transition-all duration-200 select-none ${
+          collapsed ? "justify-center px-2" : "gap-3.5 px-3.5"
+        } ${
+          isActive
+            ? "font-bold text-slate-900 bg-slate-100/80 shadow-2xs"
+            : "font-medium text-slate-500 hover:bg-slate-50 hover:text-slate-900"
         }`
       }
     >
@@ -102,7 +136,7 @@ function NavItem({
             <motion.span
               layoutId="navItemActiveHighlight"
               className="absolute inset-0 rounded-2xl bg-slate-100/90"
-              transition={{ type: 'spring', stiffness: 420, damping: 36 }}
+              transition={{ type: "spring", stiffness: 420, damping: 36 }}
             />
           )}
 
@@ -111,8 +145,11 @@ function NavItem({
             <Icon
               size={19}
               strokeWidth={isActive ? 2.2 : 1.8}
-              className={`transition-colors duration-200 ${isActive ? 'text-slate-900' : 'text-slate-500 group-hover:text-slate-900'
-                }`}
+              className={`transition-colors duration-200 ${
+                isActive
+                  ? "text-slate-900"
+                  : "text-slate-500 group-hover:text-slate-900"
+              }`}
             />
 
             {/* Collapsed Mode Micro-Dot / Loading dot */}
@@ -137,8 +174,11 @@ function NavItem({
           {/* Nav Label (visible in Expanded mode) */}
           {!collapsed && (
             <span
-              className={`relative z-10 flex-1 truncate text-[13px] tracking-tight ${isActive ? 'font-bold text-slate-900' : 'text-slate-600 group-hover:text-slate-900'
-                }`}
+              className={`relative z-10 flex-1 truncate text-[13px] tracking-tight ${
+                isActive
+                  ? "font-bold text-slate-900"
+                  : "text-slate-600 group-hover:text-slate-900"
+              }`}
             >
               {name}
             </span>
@@ -156,7 +196,7 @@ function NavItem({
                     initial={{ scale: 0.8, opacity: 0 }}
                     animate={{ scale: 1, opacity: 1 }}
                     exit={{ scale: 0.8, opacity: 0 }}
-                    transition={{ type: 'spring', stiffness: 500, damping: 25 }}
+                    transition={{ type: "spring", stiffness: 500, damping: 25 }}
                     style={{ backgroundColor: badgeColor }}
                     className="relative z-10 shrink-0 rounded-xl px-2 py-0.5 text-[10.5px] font-black text-white shadow-2xs tracking-wide"
                   >
@@ -202,18 +242,19 @@ function SubscriptionWidget({ subscription, collapsed }) {
   if (!subscription) return null;
 
   const now = new Date();
-  const expiresAt = subscription.expiresAt ? new Date(subscription.expiresAt) : null;
+  const expiresAt = subscription.expiresAt
+    ? new Date(subscription.expiresAt)
+    : null;
   const isExpired = !subscription.active || !expiresAt || expiresAt <= now;
 
   let diffDays = 0;
-  let remainingText = 'منتهي';
+  let remainingText = "منتهي";
   let percent = 0;
 
   if (!isExpired && expiresAt) {
     const diffMs = expiresAt.getTime() - now.getTime();
     diffDays = Math.max(0, Math.ceil(diffMs / (1000 * 60 * 60 * 24)));
 
-    // Calculate percentage based on total period (e.g. 6 months = 180 days standard, or from renewedAt/createdAt)
     const startDate = subscription.renewedAt
       ? new Date(subscription.renewedAt)
       : subscription.createdAt
@@ -223,33 +264,28 @@ function SubscriptionWidget({ subscription, collapsed }) {
     const totalMs = Math.max(1, expiresAt.getTime() - startDate.getTime());
     percent = Math.min(100, Math.max(0, Math.round((diffMs / totalMs) * 100)));
 
-    // Remaining text in Arabic
     if (diffDays > 30) {
       const months = Math.floor(diffDays / 30);
       const days = diffDays % 30;
-      remainingText = `متبقي ${months} شهر ${days > 0 ? `و ${days} يوم` : ''}`;
+      remainingText = `متبقي ${months} شهر ${days > 0 ? `و ${days} يوم` : ""}`;
     } else if (diffDays > 2) {
       remainingText = `متبقي ${diffDays} يوم`;
     } else if (diffDays === 2) {
-      remainingText = 'متبقي يومان';
+      remainingText = "متبقي يومان";
     } else if (diffDays === 1) {
-      remainingText = 'متبقي يوم واحد';
+      remainingText = "متبقي يوم واحد";
     } else {
-      remainingText = 'ينتهي اليوم';
+      remainingText = "ينتهي اليوم";
     }
   }
 
-  // Color scheme:
-  // > 30 days: Mint Emerald (#38C698)
-  // 8 - 30 days: Warm Amber (#F9CB6C)
-  // <= 7 days or expired: Vibrant Rose (#F54B5E)
   const statusColor = isExpired
-    ? '#F54B5E'
+    ? "#6d1e33" // منتهي: عنابي داكن وحاسم (Primary 900)
     : diffDays > 30
-      ? '#4e3ff7'
+      ? "#b83253" // نشط ومستقر: عنابي رئيسي متوهج (Primary 600)
       : diffDays > 7
-        ? '#4e3ff7'
-        : '#F54B5E';
+        ? "#d04d6d" // يقترب: عنابي فاتح ملفت (Primary 500)
+        : "#e3768f"; // تحذير وشيك: وردي محمر تحذيري (Primary 400)
 
   if (collapsed) {
     return (
@@ -261,8 +297,9 @@ function SubscriptionWidget({ subscription, collapsed }) {
         >
           <span
             style={{ backgroundColor: statusColor }}
-            className={`h-2.5 w-2.5 rounded-full ring-2 ring-white shadow-2xs ${!isExpired ? 'animate-pulse' : ''
-              }`}
+            className={`h-2.5 w-2.5 rounded-full ring-2 ring-white shadow-2xs ${
+              !isExpired ? "animate-pulse" : ""
+            }`}
           />
           <div className="mt-1 h-1 w-6 overflow-hidden rounded-full bg-slate-200">
             <div
@@ -282,8 +319,9 @@ function SubscriptionWidget({ subscription, collapsed }) {
         <div className="flex items-center gap-1.5 min-w-0">
           <span
             style={{ backgroundColor: statusColor }}
-            className={`h-2 w-2 shrink-0 rounded-full ring-2 ring-white shadow-2xs ${!isExpired ? 'animate-pulse' : ''
-              }`}
+            className={`h-2 w-2 shrink-0 rounded-full ring-2 ring-white shadow-2xs ${
+              !isExpired ? "animate-pulse" : ""
+            }`}
           />
           <span className="truncate text-[11px] font-bold text-slate-700">
             اشتراك العيادة
@@ -303,7 +341,7 @@ function SubscriptionWidget({ subscription, collapsed }) {
         <motion.div
           initial={{ width: 0 }}
           animate={{ width: `${percent}%` }}
-          transition={{ duration: 0.8, ease: 'easeOut' }}
+          transition={{ duration: 0.8, ease: "easeOut" }}
           style={{ backgroundColor: statusColor }}
           className="h-full rounded-full shadow-xs transition-all duration-500"
         />
@@ -311,12 +349,12 @@ function SubscriptionWidget({ subscription, collapsed }) {
 
       {/* Bottom info: Percentage and Renew link */}
       <div className="mt-2 flex items-center justify-between text-[10.5px] font-medium text-slate-400">
-        <span>{isExpired ? 'اشتراك غير نشط' : `${percent}% متبقي`}</span>
+        <span>{isExpired ? "اشتراك غير نشط" : `${percent}% متبقي`}</span>
         <NavLink
           to="/subscription"
-          className="inline-flex items-center gap-0.5 font-bold text-sky-600 transition hover:text-sky-800 hover:underline"
+          className="inline-flex items-center gap-0.5 font-bold text-[#b83253] transition hover:text-[#802039] hover:underline"
         >
-          <span>{isExpired ? 'تفعيل الآن' : 'تجديد'}</span>
+          <span>{isExpired ? "تفعيل الآن" : "تجديد"}</span>
           <ArrowUpRight size={11} />
         </NavLink>
       </div>
@@ -338,33 +376,31 @@ export default function Sidebar({
 
   const currentRole = admin?.role || getEffectiveRole(admin);
   const isAllowed = isDocpointOrDoctor(currentRole);
-  const isDev = currentRole === 'developer';
+  const isDev = currentRole === "developer";
 
-  const roleLabel =
-    isDev
-      ? 'مطوّر النظام'
-      : isDocpointOrDoctor(currentRole)
-        ? 'طبيب أخصائي'
-        : 'إدارة النظام / موظف استقبال';
+  const roleLabel = isDev
+    ? "مطوّر النظام"
+    : isDocpointOrDoctor(currentRole)
+      ? "طبيب أخصائي"
+      : "إدارة النظام / موظف استقبال";
 
   const initials = getInitials(admin?.name || admin?.username);
 
   /* Close on Escape key on mobile */
   useEffect(() => {
     const onKey = (e) => {
-      if (e.key === 'Escape' && onClose) onClose();
+      if (e.key === "Escape" && onClose) onClose();
     };
-    document.addEventListener('keydown', onKey);
-    return () => document.removeEventListener('keydown', onKey);
+    document.addEventListener("keydown", onKey);
+    return () => document.removeEventListener("keydown", onKey);
   }, [onClose]);
 
   /* Filter navigation based on role */
-  const visibleSections = NAV_SECTIONS
-    .filter((s) => {
-      if (s.devOnly) return isDev;
-      if (s.restricted) return isAllowed;
-      return true;
-    })
+  const visibleSections = NAV_SECTIONS.filter((s) => {
+    if (s.devOnly) return isDev;
+    if (s.restricted) return isAllowed;
+    return true;
+  })
     .map((s) => ({
       ...s,
       items: s.items.filter((item) => (item.restricted ? isAllowed : true)),
@@ -403,14 +439,14 @@ export default function Sidebar({
           /* Mobile behavior: off-canvas drawer */
           inset-y-0 right-0 w-72 rounded-l-[32px] rounded-r-none
           lg:rounded-[32px] lg:inset-y-3 lg:right-3 lg:my-auto lg:h-[calc(100vh-1.5rem)]
-          ${open ? 'translate-x-0' : 'translate-x-full lg:translate-x-0'}
+          ${open ? "translate-x-0" : "translate-x-full lg:translate-x-0"}
 
           /* Desktop widths: Expanded vs Collapsed */
-          ${collapsed ? 'lg:w-20' : 'lg:w-72'}
+          ${collapsed ? "lg:w-20" : "lg:w-72"}
         `}
       >
         {/* ── Top Header Section ── */}
-        <div className={`shrink-0 p-5 ${collapsed ? 'text-center px-2' : ''}`}>
+        <div className={`shrink-0 p-5 ${collapsed ? "text-center px-2" : ""}`}>
           <div className="flex items-center justify-between">
             {/* Expanded: Brand Name */}
             {!collapsed && (
@@ -426,9 +462,10 @@ export default function Sidebar({
               <button
                 type="button"
                 onClick={onToggleCollapse}
-                title={collapsed ? 'توسيع القائمة' : 'تصغير القائمة'}
-                className={`hidden lg:flex h-8 w-8 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-800 transition active:scale-95 ${collapsed ? 'mx-auto' : ''
-                  }`}
+                title={collapsed ? "توسيع القائمة" : "تصغير القائمة"}
+                className={`hidden lg:flex h-8 w-8 items-center justify-center rounded-xl text-slate-400 hover:bg-slate-100 hover:text-slate-800 transition active:scale-95 ${
+                  collapsed ? "mx-auto" : ""
+                }`}
               >
                 <svg
                   width="18"
@@ -484,25 +521,38 @@ export default function Sidebar({
         </nav>
 
         {/* ── Footer: Encapsulated User Profile Card ── */}
-        <div className={`shrink-0 p-3.5 ${collapsed ? 'px-2 pb-4 text-center' : ''}`}>
-          <SubscriptionWidget subscription={subscription} collapsed={collapsed} />
+        <div
+          className={`shrink-0 p-3.5 ${collapsed ? "px-2 pb-4 text-center" : ""}`}
+        >
+          <SubscriptionWidget
+            subscription={subscription}
+            collapsed={collapsed}
+          />
 
           {!collapsed ? (
             /* Expanded Profile Card */
             <div className="flex items-center justify-between gap-2.5 rounded-2xl border border-slate-100 bg-slate-50/70 p-2.5 shadow-2xs">
               <div className="flex items-center gap-2.5 min-w-0">
-                {/* Avatar with gradient */}
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-sky-600 via-indigo-600 to-sky-500 text-white font-bold text-xs shadow-xs">
+                {/* Avatar with brand burgundy gradient */}
+                <div
+                  style={{
+                    background:
+                      "linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)",
+                  }}
+                  className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-white font-bold text-xs shadow-xs"
+                >
                   {initials}
                 </div>
 
                 {/* User Info */}
                 <div className="min-w-0">
                   <p className="truncate text-xs font-bold text-slate-900 leading-tight">
-                    {admin?.name || admin?.username || 'Docpoint'}
+                    {admin?.name || admin?.username || "Docpoint"}
                   </p>
                   <p className="truncate text-[10.5px] font-medium text-slate-400 mt-0.5">
-                    {admin?.username ? `${admin.username}@clinic.com` : roleLabel}
+                    {admin?.username
+                      ? `${admin.username}@clinic.com`
+                      : roleLabel}
                   </p>
                 </div>
               </div>
@@ -526,7 +576,11 @@ export default function Sidebar({
                 type="button"
                 onClick={logout}
                 title="الملف الشخصي / تسجيل الخروج"
-                className="flex h-10 w-10 items-center justify-center rounded-full bg-gradient-to-tr from-sky-600 via-indigo-600 to-sky-500 text-white font-bold text-xs shadow-sm hover:scale-105 hover:ring-2 hover:ring-sky-300 transition"
+                style={{
+                  background:
+                    "linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)",
+                }}
+                className="flex h-10 w-10 items-center justify-center rounded-full text-white font-bold text-xs shadow-sm hover:scale-105 hover:ring-2 hover:ring-[#b83253]/30 transition"
               >
                 {initials}
               </button>

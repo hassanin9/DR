@@ -26,7 +26,7 @@ import { playSuccessSound } from '../../utils/audio';
 
 /* ─── Signature Clinical Gradient ─── */
 const SIGNATURE_GRADIENT =
-  'linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)';
+  'linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)';
 
 /* ─── Duration Presets Definition ─── */
 const DURATION_PRESETS = [

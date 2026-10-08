@@ -15,7 +15,7 @@ export default defineConfig({
         name: 'DocPoint',
         short_name: 'DocPoint',
         description: 'المنظومة الطبية الذكية لإدارة العيادات',
-        theme_color: '#0284c7',
+        theme_color: '#b83253',
         background_color: '#ffffff',
         display: 'standalone',
         dir: 'rtl',
@@ -39,6 +39,12 @@ export default defineConfig({
   ],
   server: {
     host: true, // يسمح للأجهزة الأخرى على الشبكة بالوصول
-    proxy: { '/api': 'http://localhost:5000' }
+    proxy: {
+      '/api': {
+        target: 'http://127.0.0.1:5000',
+        changeOrigin: true,
+        secure: false
+      }
+    }
   }
 });

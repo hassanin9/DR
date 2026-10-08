@@ -12,8 +12,8 @@ const clinicSchema = new mongoose.Schema({
     type: [Number],
     default: [0, 1, 2, 3, 4, 6] // 0=Sunday (الأحد), 1=Monday (الاثنين), 2=Tuesday (الثلاثاء), 3=Wednesday (الأربعاء), 4=Thursday (الخميس), 5=Friday (الجمعة), 6=Saturday (السبت)
   },
-  shiftStart: { type: String, default: '16:00' }, // 04:00 PM
-  shiftEnd: { type: String, default: '22:00' },   // 10:00 PM
+  shiftStart: { type: String, default: '00:00' }, // 12:00 AM (بداية اليوم)
+  shiftEnd: { type: String, default: '23:59' },   // 11:59 PM (نهاية اليوم)
   casesPerHour: { type: Number, default: 4, min: 1, max: 60 } // Intake capacity per hour
 }, { timestamps: true });
 

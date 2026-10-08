@@ -335,7 +335,7 @@ export default function Reports() {
                 disabled={displayRows.length === 0 || loading}
                 className="inline-flex items-center gap-2 rounded-xl px-5 py-3 text-sm font-bold text-white shadow-md shadow-sky-900/15 transition-all hover:brightness-105 disabled:opacity-50"
                 style={{
-                  background: 'linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)'
+                  background: 'linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)'
                 }}
               >
                 <Download className="h-4 w-4" />
@@ -381,7 +381,7 @@ export default function Reports() {
                     isActive
                       ? {
                           background:
-                            'linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)'
+                            'linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)'
                         }
                       : {}
                   }
@@ -392,7 +392,7 @@ export default function Reports() {
                       className="absolute inset-0 rounded-xl"
                       style={{
                         background:
-                          'linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)'
+                          'linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)'
                       }}
                       transition={{ type: 'spring', bounce: 0.2, duration: 0.6 }}
                     />
@@ -527,7 +527,7 @@ export default function Reports() {
               disabled={loading}
               className="inline-flex items-center gap-2 rounded-xl px-6 py-3 text-sm font-bold text-white shadow-md shadow-sky-900/15 transition-all hover:brightness-105 disabled:opacity-50"
               style={{
-                background: 'linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)'
+                background: 'linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)'
               }}
             >
               {loading ? <Loader2 className="h-4 w-4 animate-spin" /> : <CalendarRange className="h-4 w-4" />}
@@ -745,7 +745,7 @@ export default function Reports() {
                                     className="h-full rounded-full"
                                     style={{
                                       background:
-                                        'linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)'
+                                        'linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)'
                                     }}
                                   />
                                 </div>

@@ -1,5 +1,5 @@
 import { useEffect, useState, useMemo, useCallback } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { Link } from 'react-router-dom';
 import { motion } from 'framer-motion';
 import {
   Building2,
@@ -28,11 +28,9 @@ import { api } from '../../api';
 
 /* ─── Signature Clinical Gradient ─── */
 const SIGNATURE_GRADIENT =
-  'linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)';
+  'linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)';
 
 export default function FinancialDashboard() {
-  const navigate = useNavigate();
-
   /* ─── Data State ─── */
   const [data, setData] = useState(null);
   const [checkupSummary, setCheckupSummary] = useState([]);
@@ -176,14 +174,6 @@ export default function FinancialDashboard() {
                 <span>طباعة التقرير</span>
               </button>
 
-              <Link
-                to="/Indebtedness"
-                className="inline-flex h-10 items-center gap-2 rounded-2xl px-4 text-xs font-bold text-white shadow-sm shadow-sky-600/20 transition active:scale-95"
-                style={{ background: SIGNATURE_GRADIENT }}
-              >
-                <Wallet size={15} />
-                <span>إدارة المديونيات والأموال</span>
-              </Link>
             </div>
           </div>
         </motion.header>
@@ -257,34 +247,6 @@ export default function FinancialDashboard() {
             </div>
             <p className="mt-1 text-[10.5px] font-medium text-slate-400">
               لـ {data.patients.toLocaleString('ar-EG')} مريض مسجل
-            </p>
-          </motion.div>
-
-          {/* Card 4: Outstanding Debts */}
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.2 }}
-            onClick={() => navigate('/Indebtedness')}
-            className="group cursor-pointer rounded-2xl border border-slate-200/80 bg-white/95 p-4 shadow-2xs shadow-slate-200/40 transition-all hover:border-amber-300 hover:shadow-md"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-500">مديونيات المرضى</span>
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-amber-50 text-amber-600 border border-amber-100">
-                <Clock size={16} />
-              </span>
-            </div>
-            <div className="mt-2 flex items-baseline gap-1.5">
-              <span className="text-2xl font-black text-amber-800">
-                {debtsOverview
-                  ? Number(debtsOverview.patientsDebt || 0).toLocaleString('ar-EG')
-                  : '0'}
-              </span>
-              <span className="text-[11px] font-medium text-slate-400">ج.م</span>
-            </div>
-            <p className="mt-1 text-[10.5px] font-medium text-amber-700 flex items-center gap-0.5">
-              <span>متابعة وتفصيل المديونيات</span>
-              <ArrowUpRight size={11} />
             </p>
           </motion.div>
         </div>
@@ -553,68 +515,6 @@ export default function FinancialDashboard() {
               </div>
             </motion.div>
 
-            {/* Panel 2: Debts & Financial Position Overview */}
-            {debtsOverview && (
-              <motion.div
-                initial={{ opacity: 0, y: 12 }}
-                animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: 0.25 }}
-                className="rounded-3xl border border-slate-200/80 bg-white/95 p-6 shadow-sm shadow-slate-200/50 backdrop-blur-md space-y-4"
-              >
-                <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-                    <Receipt className="h-4 w-4 text-emerald-600" />
-                    <span>موقف المستحقات والمديونيات</span>
-                  </div>
-                  <Link
-                    to="/Indebtedness"
-                    className="text-xs font-bold text-sky-600 hover:underline inline-flex items-center gap-0.5"
-                  >
-                    <span>التفاصيل</span>
-                    <ArrowUpRight size={12} />
-                  </Link>
-                </div>
-
-                <div className="space-y-2.5 text-xs">
-                  <div className="flex items-center justify-between rounded-2xl border border-slate-100 bg-slate-50/70 p-3">
-                    <span className="text-slate-500 font-semibold">مديونيات المرضى:</span>
-                    <b className="text-amber-800 font-black">
-                      {Number(debtsOverview.patientsDebt || 0).toLocaleString('ar-EG')} ج
-                    </b>
-                  </div>
-
-                  <div className="flex items-center justify-between rounded-2xl border border-slate-100 bg-slate-50/70 p-3">
-                    <span className="text-slate-500 font-semibold">مستحقات خارجية لنا:</span>
-                    <b className="text-emerald-700 font-black">
-                      {Number(debtsOverview.externalReceivables || 0).toLocaleString('ar-EG')} ج
-                    </b>
-                  </div>
-
-                  <div className="flex items-center justify-between rounded-2xl border border-slate-100 bg-slate-50/70 p-3">
-                    <span className="text-slate-500 font-semibold">التزامات خارجية علينا:</span>
-                    <b className="text-rose-600 font-black">
-                      {Number(debtsOverview.externalPayables || 0).toLocaleString('ar-EG')} ج
-                    </b>
-                  </div>
-
-                  <div className="flex items-center justify-between rounded-2xl border border-sky-200 bg-sky-50/60 p-3">
-                    <span className="text-sky-800 font-bold">إجمالي ما للطبيب:</span>
-                    <b className="text-sky-950 font-black text-sm">
-                      {Number(debtsOverview.totalOwedToDoctor || 0).toLocaleString('ar-EG')} ج
-                    </b>
-                  </div>
-                </div>
-
-                <Link
-                  to="/Indebtedness"
-                  className="flex w-full items-center justify-center gap-2 rounded-2xl py-2.5 text-xs font-bold text-white shadow-sm transition active:scale-95"
-                  style={{ background: SIGNATURE_GRADIENT }}
-                >
-                  <Wallet size={14} />
-                  <span>فتح إدارة المديونيات الكاملة</span>
-                </Link>
-              </motion.div>
-            )}
           </aside>
         </div>
       </div>

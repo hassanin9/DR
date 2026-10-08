@@ -29,7 +29,7 @@ import { api } from '../../api';
 
 /* ─── Signature Clinical Gradient ─── */
 const SIGNATURE_GRADIENT =
-  'linear-gradient(135deg, rgb(3, 105, 161) 0%, rgb(2, 132, 199) 50%, rgb(14, 165, 233) 100%)';
+  'linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)';
 
 /* ─── Strict Pagination Limit (9 Patients Per Page) ─── */
 const PAGE_SIZE = 9;
@@ -704,8 +704,8 @@ export default function PatientSearch() {
                             <div
                               className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white font-black text-sm shadow-xs ${
                                 isFemale
-                                  ? 'bg-gradient-to-tr from-rose-500 via-indigo-500 to-sky-500'
-                                  : 'bg-gradient-to-tr from-sky-600 via-indigo-600 to-sky-500'
+                                  ? 'bg-gradient-to-tr from-rose-500 via-[#b83253] to-sky-500'
+                                  : 'bg-gradient-to-tr from-sky-600 via-[#b83253] to-sky-500'
                               }`}
                             >
                               {initials}

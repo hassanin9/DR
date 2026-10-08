@@ -20,7 +20,6 @@ import SubscriptionRenewal from './components/SubscriptionRenewal/SubscriptionRe
 import DeveloperConsole from './components/DeveloperConsole/DeveloperConsole';
 import Appointments from './components/Appointments/Appointments';
 import Booking from './components/Booking/Booking';
-import Indebtedness from './components/Indebtedness/Indebtedness';
 import NotificationProvider from './NotificationContext';
 import PublicRoute from './components/PublicRoute/PublicRoute';
 
@@ -114,14 +113,6 @@ function AnimatedRoutes() {
           <Route
             path="/finance"
             element={isDoctor ? <FinancialDashboard /> : <Navigate to="/register" replace />}
-          />
-          <Route
-            path="/Indebtedness"
-            element={isDoctor ? <Indebtedness /> : <Navigate to="/register" replace />}
-          />
-          <Route
-            path="/indebtedness"
-            element={isDoctor ? <Indebtedness /> : <Navigate to="/register" replace />}
           />
           <Route
             path="/patient-profile/:id"

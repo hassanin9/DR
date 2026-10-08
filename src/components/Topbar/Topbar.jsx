@@ -330,7 +330,7 @@ function ProfilePanel({ admin, logout, navigate, onClose }) {
     >
       {/* identity block */}
       <div className="flex items-center gap-3 border-b border-slate-100 p-4">
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-sky-600 via-indigo-600 to-sky-500 text-white font-bold text-xs shadow-xs">
+        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-sky-600 via-[#b83253] to-sky-500 text-white font-bold text-xs shadow-xs">
           {initials}
         </div>
         <div className="min-w-0">
@@ -600,7 +600,7 @@ export default function Topbar({ onMenuClick }) {
             className="flex items-center gap-2 rounded-2xl border border-slate-200/70 bg-slate-50/80 p-1.5 pr-2.5 shadow-2xs transition hover:bg-white hover:border-slate-300"
           >
             {/* Avatar matching sidebar gradient */}
-            <div className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-sky-600 via-indigo-600 to-sky-500 text-white font-bold text-[10px] shadow-2xs">
+            <div className="relative flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-gradient-to-tr from-sky-600 via-[#b83253] to-sky-500 text-white font-bold text-[10px] shadow-2xs">
               {initials}
               <span className="absolute -bottom-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-emerald-500" />
             </div>
