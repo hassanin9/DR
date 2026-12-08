@@ -1,4 +1,4 @@
-import { useState, useContext } from 'react';
+import { useState, useContext, useEffect } from 'react';
 import { BrowserRouter, Routes, Route, useLocation, Navigate } from 'react-router-dom';
 import { motion, AnimatePresence } from 'framer-motion';
 import { Activity } from 'lucide-react';
@@ -153,6 +153,38 @@ function Layout() {
   const { isAuthenticated } = useContext(AuthContext);
   const location = useLocation();
 
+  // Guard against pinch-to-zoom and iOS Safari gesture zoom while preserving scrolling, inputs, and report zoom
+  useEffect(() => {
+    const isZoomAllowedTarget = (target) => {
+      if (!target || typeof target.closest !== 'function') return false;
+      return Boolean(target.closest('.allow-zoom, #printable-obgyn-report'));
+    };
+
+    const handleTouchStart = (e) => {
+      if (e.touches && e.touches.length > 1 && !isZoomAllowedTarget(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    const handleGesture = (e) => {
+      if (!isZoomAllowedTarget(e.target)) {
+        e.preventDefault();
+      }
+    };
+
+    document.addEventListener('touchstart', handleTouchStart, { passive: false });
+    document.addEventListener('gesturestart', handleGesture, { passive: false });
+    document.addEventListener('gesturechange', handleGesture, { passive: false });
+    document.addEventListener('gestureend', handleGesture, { passive: false });
+
+    return () => {
+      document.removeEventListener('touchstart', handleTouchStart);
+      document.removeEventListener('gesturestart', handleGesture);
+      document.removeEventListener('gesturechange', handleGesture);
+      document.removeEventListener('gestureend', handleGesture);
+    };
+  }, []);
+
   // التحقق مما إذا كانت الصفحة الحالية هي صفحة الحجز العامة
   const isPublicBooking = location.pathname.toLowerCase() === '/booking';
   const showNav = isAuthenticated && !isPublicBooking;
@@ -169,7 +201,7 @@ function Layout() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 text-slate-900" dir="rtl">
+    <div className="min-h-dvh overflow-x-hidden bg-slate-50 text-slate-900" dir="rtl">
       {showNav && (
         <Sidebar
           open={menuOpen}
@@ -179,7 +211,7 @@ function Layout() {
         />
       )}
       <div
-        className={`min-h-screen transition-[margin] duration-300 ease-[cubic-bezier(.22,1,.36,1)] ${
+        className={`min-h-dvh overflow-x-hidden transition-[margin] duration-300 ease-[cubic-bezier(.22,1,.36,1)] ${
           showNav ? (sidebarCollapsed ? 'lg:mr-24' : 'lg:mr-72') : ''
         }`}
       >

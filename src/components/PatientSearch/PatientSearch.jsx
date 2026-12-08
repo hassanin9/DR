@@ -98,7 +98,6 @@ export default function PatientSearch() {
   const [debouncedSearch, setDebouncedSearch] = useState('');
 
   /* ─── Filter & Display State ─── */
-  const [genderFilter, setGenderFilter] = useState('all'); // 'all' | 'ذكر' | 'أنثى'
   const [clinicFilter, setClinicFilter] = useState('all'); // 'all' | clinicId
   const [sortBy, setSortBy] = useState('newest'); // 'newest' | 'name' | 'age'
   const [viewMode, setViewMode] = useState('grid'); // 'grid' | 'table'
@@ -134,7 +133,7 @@ export default function PatientSearch() {
   /* ─── Reset to Page 1 on Query / Filter Change ─── */
   useEffect(() => {
     setCurrentPage(1);
-  }, [debouncedSearch, genderFilter, clinicFilter, sortBy]);
+  }, [debouncedSearch, clinicFilter, sortBy]);
 
   /* ─── Fetch Server-Side Paginated Patients ─── */
   const fetchPatients = useCallback(
@@ -154,7 +153,6 @@ export default function PatientSearch() {
         });
 
         if (debouncedSearch) params.append('search', debouncedSearch);
-        if (genderFilter !== 'all') params.append('gender', genderFilter);
         if (clinicFilter !== 'all') params.append('clinic', clinicFilter);
         if (sortBy) params.append('sortBy', sortBy);
 
@@ -213,7 +211,7 @@ export default function PatientSearch() {
         setIsPageChanging(false);
       }
     },
-    [currentPage, debouncedSearch, genderFilter, clinicFilter, sortBy, clinics.length, patients.length]
+    [currentPage, debouncedSearch, clinicFilter, sortBy, clinics.length, patients.length]
   );
 
   useEffect(() => {
@@ -400,58 +398,6 @@ export default function PatientSearch() {
             </div>
           </motion.div>
 
-          {/* Card 2: Males */}
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
-            onClick={() => setGenderFilter(genderFilter === 'ذكر' ? 'all' : 'ذكر')}
-            className={`cursor-pointer rounded-2xl border p-4 transition hover:shadow-sm ${
-              genderFilter === 'ذكر'
-                ? 'border-sky-300 bg-sky-50/40 shadow-xs'
-                : 'border-slate-200/80 bg-white/95 shadow-2xs shadow-slate-200/40'
-            }`}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-500">المرضى الذكور</span>
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-50 text-sky-600 border border-sky-100">
-                <User size={16} />
-              </span>
-            </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-2xl font-black text-slate-900">
-                {stats.males.toLocaleString('ar-EG')}
-              </span>
-              <span className="text-[11px] font-medium text-slate-400">({stats.malePct}%)</span>
-            </div>
-          </motion.div>
-
-          {/* Card 3: Females */}
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.15 }}
-            onClick={() => setGenderFilter(genderFilter === 'أنثى' ? 'all' : 'أنثى')}
-            className={`cursor-pointer rounded-2xl border p-4 transition hover:shadow-sm ${
-              genderFilter === 'أنثى'
-                ? 'border-indigo-300 bg-indigo-50/40 shadow-xs'
-                : 'border-slate-200/80 bg-white/95 shadow-2xs shadow-slate-200/40'
-            }`}
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-500">المرضى الإناث</span>
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100">
-                <User size={16} />
-              </span>
-            </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-2xl font-black text-slate-900">
-                {stats.females.toLocaleString('ar-EG')}
-              </span>
-              <span className="text-[11px] font-medium text-slate-400">({stats.femalePct}%)</span>
-            </div>
-          </motion.div>
-
           {/* Card 4: Clinics */}
           <motion.div
             initial={{ opacity: 0, y: 8 }}
@@ -534,28 +480,8 @@ export default function PatientSearch() {
 
           {/* Bottom Line: Filters & Sorting */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-t border-slate-100 pt-3">
-            {/* Gender Filters */}
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-[11px] font-bold text-slate-400 ml-1">النوع:</span>
-              {[
-                { id: 'all', label: 'الكل' },
-                { id: 'ذكر', label: 'ذكور' },
-                { id: 'أنثى', label: 'إناث' },
-              ].map((g) => (
-                <button
-                  key={g.id}
-                  type="button"
-                  onClick={() => setGenderFilter(g.id)}
-                  className={`rounded-xl px-3 py-1 text-xs font-bold transition ${
-                    genderFilter === g.id
-                      ? 'bg-slate-900 text-white shadow-2xs'
-                      : 'bg-slate-100/80 text-slate-600 hover:bg-slate-200/70'
-                  }`}
-                >
-                  {g.label}
-                </button>
-              ))}
-            </div>
+            {/* Quick spacer */}
+            <div className="flex flex-wrap items-center gap-1.5" />
 
             {/* Clinic Filter & Sort Dropdowns */}
             <div className="flex flex-wrap items-center gap-2">
@@ -599,11 +525,10 @@ export default function PatientSearch() {
               </div>
 
               {/* Reset Filters */}
-              {(genderFilter !== 'all' || clinicFilter !== 'all' || searchInput) && (
+              {(clinicFilter !== 'all' || searchInput) && (
                 <button
                   type="button"
                   onClick={() => {
-                    setGenderFilter('all');
                     setClinicFilter('all');
                     setSearchInput('');
                   }}
@@ -685,7 +610,6 @@ export default function PatientSearch() {
               <AnimatePresence mode="popLayout">
                 {patients.map((patient) => {
                   const initials = getInitials(patient.fullName);
-                  const isFemale = patient.gender === 'أنثى';
 
                   return (
                     <motion.div
@@ -702,11 +626,8 @@ export default function PatientSearch() {
                           <div className="flex items-center gap-3 min-w-0">
                             {/* Avatar */}
                             <div
-                              className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white font-black text-sm shadow-xs ${
-                                isFemale
-                                  ? 'bg-gradient-to-tr from-rose-500 via-[#b83253] to-sky-500'
-                                  : 'bg-gradient-to-tr from-sky-600 via-[#b83253] to-sky-500'
-                              }`}
+                              className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white font-black text-sm shadow-xs"
+                              style={{ background: SIGNATURE_GRADIENT }}
                             >
                               {initials}
                             </div>
@@ -722,14 +643,8 @@ export default function PatientSearch() {
                               </Link>
 
                               <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-400">
-                                <span className="font-semibold text-slate-600">
-                                  {patient.gender || 'غير محدد'}
-                                </span>
                                 {patient.age !== undefined && (
-                                  <>
-                                    <span>•</span>
-                                    <span>{patient.age} سنة</span>
-                                  </>
+                                  <span>{patient.age} سنة</span>
                                 )}
                               </div>
                             </div>
@@ -869,18 +784,14 @@ export default function PatientSearch() {
                   <tbody className="divide-y divide-slate-100">
                     {patients.map((patient) => {
                       const initials = getInitials(patient.fullName);
-                      const isFemale = patient.gender === 'أنثى';
 
                       return (
                         <tr key={patient._id} className="transition hover:bg-sky-50/40 group">
                           <td className="p-4">
                             <div className="flex items-center gap-2.5">
                               <div
-                                className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white font-black text-xs ${
-                                  isFemale
-                                    ? 'bg-gradient-to-tr from-rose-500 to-indigo-500'
-                                    : 'bg-gradient-to-tr from-sky-600 to-indigo-600'
-                                }`}
+                                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-white font-black text-xs"
+                                style={{ background: SIGNATURE_GRADIENT }}
                               >
                                 {initials}
                               </div>
@@ -908,8 +819,7 @@ export default function PatientSearch() {
 
                           <td className="p-4">
                             <span className="font-medium text-slate-700">
-                              {patient.gender}
-                              {patient.age ? ` · ${patient.age} سنة` : ''}
+                              {patient.age ? `${patient.age} سنة` : '—'}
                             </span>
                           </td>
 

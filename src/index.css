@@ -48,3 +48,86 @@
   --color-sky-800: #802039;
   --color-sky-900: #6d1e33;
 }
+
+/* ─── Mobile App Experience & Anti-Zoom Stabilization ─── */
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+  touch-action: manipulation;
+  overscroll-behavior-y: contain;
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  overflow-x: hidden;
+  max-width: 100%;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+  padding-top: env(safe-area-inset-top);
+  padding-bottom: env(safe-area-inset-bottom);
+  padding-left: env(safe-area-inset-left);
+  padding-right: env(safe-area-inset-right);
+}
+
+#root {
+  min-height: 100dvh;
+  overflow-x: hidden;
+  max-width: 100%;
+}
+
+/* Prevent double-tap zoom on interactive elements while keeping normal click/scroll */
+button,
+[role="button"],
+a {
+  touch-action: manipulation;
+}
+
+/* Prevent accidental text selection on navigation buttons, keep medical text selectable */
+nav button,
+nav a,
+header button {
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+/* Prevent iOS Safari auto-zoom when focusing inputs on mobile (<16px triggers zoom) */
+@media (max-width: 768px) {
+  input:not([type="checkbox"]):not([type="radio"]):not([type="file"]),
+  select,
+  textarea {
+    font-size: 16px !important;
+  }
+
+  nav a,
+  nav button,
+  form button[type="submit"] {
+    min-height: 44px;
+  }
+}
+
+/* Allow independent zoom inside medical reports / PDF previews if needed */
+.allow-zoom,
+#printable-obgyn-report {
+  touch-action: auto;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+@media print {
+  html,
+  body,
+  #root {
+    overflow: visible !important;
+    padding: 0 !important;
+    min-height: auto !important;
+  }
+}

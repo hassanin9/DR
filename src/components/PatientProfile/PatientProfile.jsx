@@ -9,9 +9,7 @@ import {
   FileText,
   Clock,
   Edit3,
-  Check,
   Stethoscope,
-  ChevronDown,
   X,
   BadgeDollarSign,
   Printer,
@@ -20,76 +18,128 @@ import {
   ShieldCheck,
   AlertCircle,
   Search,
+  Baby,
+  HeartPulse,
+  FlaskConical,
+  Pill,
+  Bell,
+  Sparkles,
+  FileCheck2,
+  Trash2,
 } from "lucide-react";
 import { api } from "../../api";
 import { AuthContext } from "../../AuthProvider";
 import { playSuccessSound } from "../../utils/audio";
-
-/* ─── Signature Clinical Gradient ─── */
-const SIGNATURE_GRADIENT =
-  "linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)";
-
-/* ─── Helpers ─── */
-function getInitials(name) {
-  if (!name) return "؟";
-  const parts = name.trim().split(/\s+/);
-  return parts.length >= 2 ? parts[0][0] + parts[1][0] : parts[0].slice(0, 2);
-}
+import { isDocpointOrDoctor, getEffectiveRole } from "../../utils/auth";
+import {
+  SIGNATURE_GRADIENT,
+  getInitials,
+  formatArDate,
+  computePregnancyMetrics,
+} from "./obgynHelpers";
+import VisitAssistantModal from "./VisitAssistantModal";
+import PregnancyTab from "./PregnancyTab";
+import MedicalHistoryTab from "./MedicalHistoryTab";
+import TestsTab from "./TestsTab";
+import MedicationsTab from "./MedicationsTab";
+import AlertsTab from "./AlertsTab";
+import ClinicalSummaryAssistant from "./ClinicalSummaryAssistant";
+import ReportsTab from "./ReportsTab";
 
 export default function PatientProfile() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { admin } = useContext(AuthContext);
+  const { admin, effectiveRole } = useContext(AuthContext);
+
+  const isDoctor = useMemo(() => {
+    const role = effectiveRole || getEffectiveRole(admin);
+    return isDocpointOrDoctor(role);
+  }, [admin, effectiveRole]);
 
   /* ─── Core Data State ─── */
   const [data, setData] = useState(null);
   const [clinics, setClinics] = useState([]);
   const [checkupTypes, setCheckupTypes] = useState([]);
+  const [templates, setTemplates] = useState([]);
+  const [medications, setMedications] = useState([]);
+  const [pregnancies, setPregnancies] = useState([]);
+  const [tests, setTests] = useState([]);
+  const [alertsData, setAlertsData] = useState({ storedAlerts: [], dynamicAlerts: [] });
+
   const [loading, setLoading] = useState(true);
-  const [refreshing, setRefreshing] = useState(false);
   const [loadingAction, setLoadingAction] = useState(false);
   const [message, setMessage] = useState("");
 
-  /* ─── Form & Modals State ─── */
-  const [showForm, setShowForm] = useState(false);
+  /* ─── Navigation & Modals ─── */
+  const [activeTab, setActiveTab] = useState("visits");
+  const [showVisitModal, setShowVisitModal] = useState(false);
+  const [editingVisit, setEditingVisit] = useState(null);
   const [editingNotes, setEditingNotes] = useState(false);
   const [editingPatient, setEditingPatient] = useState(false);
-  const [editingVisit, setEditingVisit] = useState(null);
+  const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
 
-  /* ─── Add Visit Input ─── */
-  const [newPrice, setNewPrice] = useState("");
-
-  /* ─── Visit Search / Filter ─── */
+  /* ─── Visit Search ─── */
   const [visitSearch, setVisitSearch] = useState("");
 
-  /* ─── Load Data ─── */
-  const load = useCallback(
-    async (isManual = false) => {
-      if (isManual) setRefreshing(true);
-      else setLoading(true);
+  /* ─── Load All Patient & OB/GYN Data ─── */
+  const load = useCallback(async () => {
+    setLoading((prev) => (data ? prev : true));
+    try {
+      const [patientRes, pregRes, testRes, alertRes] = await Promise.all([
+        api(`/patients/${id}`),
+        api(`/patients/${id}/pregnancies`).catch(() => []),
+        api(`/patients/${id}/tests`).catch(() => []),
+        api(`/patients/${id}/alerts`).catch(() => ({ storedAlerts: [], dynamicAlerts: [] })),
+      ]);
+      setData(patientRes);
+      setPregnancies(Array.isArray(pregRes) ? pregRes : []);
+      setTests(Array.isArray(testRes) ? testRes : []);
+      setAlertsData(alertRes || { storedAlerts: [], dynamicAlerts: [] });
+    } catch (error) {
+      setMessage(error.message || "تعذر تحميل ملف المريضة");
+    } finally {
+      setLoading(false);
+    }
+  }, [id]);
 
-      try {
-        const res = await api(`/patients/${id}`);
-        setData(res);
-      } catch (error) {
-        setMessage(error.message || "تعذر تحميل ملف المريض");
-      } finally {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    },
-    [id],
-  );
+  const loadLibraries = useCallback(async () => {
+    try {
+      const [tplRes, medRes] = await Promise.all([
+        api("/obgyn/templates").catch(() => []),
+        api("/obgyn/medications").catch(() => []),
+      ]);
+      setTemplates(Array.isArray(tplRes) ? tplRes : []);
+      setMedications(Array.isArray(medRes) ? medRes : []);
+    } catch {
+      // non-fatal
+    }
+  }, []);
 
   useEffect(() => {
     load();
+    loadLibraries();
     api("/clinics")
       .then((res) => setClinics(Array.isArray(res) ? res : []))
       .catch(() => setClinics([]));
     api("/checkup-types")
       .then((res) => setCheckupTypes(Array.isArray(res) ? res : []))
       .catch(() => setCheckupTypes([]));
-  }, [load]);
+  }, [load, loadLibraries]);
+
+  const activePregnancy = useMemo(
+    () => pregnancies.find((p) => p.status === "حمل مستمر") || null,
+    [pregnancies],
+  );
+  const activePregMetrics = useMemo(
+    () => computePregnancyMetrics(activePregnancy),
+    [activePregnancy],
+  );
+
+  const activeAlertsCount = useMemo(() => {
+    const storedActive = (alertsData.storedAlerts || []).filter((a) => a.status === "active").length;
+    const dynCount = (alertsData.dynamicAlerts || []).length;
+    return storedActive + dynCount;
+  }, [alertsData]);
 
   /* ─── Filtered Visits ─── */
   const filteredVisits = useMemo(() => {
@@ -100,11 +150,13 @@ export default function PatientProfile() {
       const title = String(v.title || "").toLowerCase();
       const diag = String(v.diagnosis || v.notes || "").toLowerCase();
       const plan = String(v.treatmentPlan || "").toLowerCase();
+      const complaint = String(v.chiefComplaint || "").toLowerCase();
       const clinic = String(v.clinic?.name || "").toLowerCase();
       return (
         title.includes(q) ||
         diag.includes(q) ||
         plan.includes(q) ||
+        complaint.includes(q) ||
         clinic.includes(q)
       );
     });
@@ -112,14 +164,9 @@ export default function PatientProfile() {
 
   if (loading && !data) {
     return (
-      <div
-        className="flex min-h-[450px] flex-col items-center justify-center gap-3 p-8 text-center"
-        dir="rtl"
-      >
+      <div className="flex min-h-[450px] flex-col items-center justify-center gap-3 p-8 text-center" dir="rtl">
         <RefreshCw className="h-8 w-8 animate-spin text-sky-600" />
-        <p className="text-sm font-bold text-slate-700">
-          جارٍ تحميل الملف الطبي للمريض...
-        </p>
+        <p className="text-sm font-bold text-slate-700">جارٍ تحميل الملف الطبي للمريضة...</p>
         <p className="text-xs text-slate-400">يرجى الانتظار لحظات</p>
       </div>
     );
@@ -127,19 +174,13 @@ export default function PatientProfile() {
 
   if (!data?.patient) {
     return (
-      <div
-        className="flex min-h-[400px] flex-col items-center justify-center gap-4 p-8 text-center"
-        dir="rtl"
-      >
+      <div className="flex min-h-[400px] flex-col items-center justify-center gap-4 p-8 text-center" dir="rtl">
         <div className="flex h-14 w-14 items-center justify-center rounded-2xl bg-rose-50 text-rose-600 border border-rose-100">
           <AlertCircle size={28} />
         </div>
-        <h3 className="text-base font-black text-slate-900">
-          تعذر العثور على ملف المريض
-        </h3>
+        <h3 className="text-base font-black text-slate-900">تعذر العثور على ملف المريضة</h3>
         <p className="text-xs text-slate-400 max-w-sm">
-          {message ||
-            "المريض المطلوب غير موجود أو ربما تم حذفه من قاعدة البيانات."}
+          {message || "المريضة المطلوبة غير موجودة أو ربما تم حذفها من قاعدة البيانات."}
         </p>
         <button
           type="button"
@@ -157,34 +198,32 @@ export default function PatientProfile() {
     (sum, v) => sum + Number(v.price ?? v.cost ?? v.amount ?? 0),
     0,
   );
-  const isFemale = patient.gender === "أنثى";
   const initials = getInitials(patient.fullName);
 
-  /* ─── Add Visit ─── */
-  const addVisit = async (event) => {
-    event.preventDefault();
-    setLoadingAction(true);
-    const form = new FormData(event.currentTarget);
-    const price = Number(form.get("price")) || 0;
+  const handleToggleFavoriteTemplate = async (tpl) => {
+    try {
+      await api(`/obgyn/templates/${tpl._id}`, {
+        method: "PUT",
+        body: JSON.stringify({ isFavorite: !tpl.isFavorite }),
+        showLoading: false,
+      });
+      await loadLibraries();
+    } catch {
+      // ignore
+    }
+  };
 
+  /* ─── Create Visit ─── */
+  const handleCreateVisit = async (payload) => {
+    setLoadingAction(true);
     try {
       await api(`/patients/${id}/visits`, {
         method: "POST",
-        body: JSON.stringify({
-          title: form.get("title"),
-          diagnosis: form.get("diagnosis"),
-          treatmentPlan: form.get("treatmentPlan"),
-          clinicalNotes: form.get("clinicalNotes"),
-          financialNotes: form.get("financialNotes"),
-          price: price,
-          clinic: form.get("clinic"),
-          status: "مكتمل",
-        }),
+        body: JSON.stringify(payload),
       });
-      setShowForm(false);
-      setNewPrice("");
+      setShowVisitModal(false);
       playSuccessSound();
-      await load(true);
+      await Promise.all([load(), loadLibraries()]);
     } catch (error) {
       alert(error.message || "تعذر تسجيل الزيارة");
     } finally {
@@ -193,26 +232,17 @@ export default function PatientProfile() {
   };
 
   /* ─── Update Visit ─── */
-  const handleUpdateVisit = async (e) => {
-    e.preventDefault();
+  const handleUpdateVisit = async (payload) => {
     if (!editingVisit) return;
     setLoadingAction(true);
-
     try {
       await api(`/visits/${editingVisit._id}`, {
         method: "PUT",
-        body: JSON.stringify({
-          title: editingVisit.title,
-          diagnosis: editingVisit.diagnosis,
-          treatmentPlan: editingVisit.treatmentPlan,
-          clinicalNotes: editingVisit.clinicalNotes,
-          financialNotes: editingVisit.financialNotes,
-          price: Number(editingVisit.price || 0),
-        }),
+        body: JSON.stringify(payload),
       });
       setEditingVisit(null);
       playSuccessSound();
-      await load(true);
+      await Promise.all([load(), loadLibraries()]);
     } catch (error) {
       alert(error.message || "تعذر تحديث بيانات الكشف");
     } finally {
@@ -232,7 +262,7 @@ export default function PatientProfile() {
       });
       setEditingNotes(false);
       playSuccessSound();
-      await load(true);
+      await load();
     } catch (error) {
       alert(error.message || "تعذر تحديث الملاحظات");
     } finally {
@@ -251,7 +281,6 @@ export default function PatientProfile() {
         body: JSON.stringify({
           fullName: form.get("fullName"),
           age: Number(form.get("age")),
-          gender: form.get("gender"),
           nationality: form.get("nationality"),
           nationalId: form.get("nationalId"),
           birthDate: form.get("birthDate") || null,
@@ -261,7 +290,7 @@ export default function PatientProfile() {
       });
       setEditingPatient(false);
       playSuccessSound();
-      await load(true);
+      await load();
     } catch (error) {
       alert(error.message || "تعذر حفظ بيانات المريض");
     } finally {
@@ -269,438 +298,257 @@ export default function PatientProfile() {
     }
   };
 
+  /* ─── Delete Patient Profile ─── */
+  const handleDeletePatient = async () => {
+    setLoadingAction(true);
+    try {
+      await api(`/patients/${id}`, { method: "DELETE" });
+      playSuccessSound();
+      navigate("/search", { replace: true });
+    } catch (error) {
+      alert(error.message || "تعذر حذف ملف المريضة");
+    } finally {
+      setLoadingAction(false);
+      setShowDeleteConfirm(false);
+    }
+  };
+
   /* ─── WhatsApp Quick Message ─── */
   const handleWhatsApp = () => {
     const rawPhone = patient.phone || "";
     let cleanPhone = rawPhone.replace(/\D/g, "");
-    if (cleanPhone.startsWith("01")) {
-      cleanPhone = "20" + cleanPhone.slice(1);
-    } else if (!cleanPhone.startsWith("20") && cleanPhone.length === 10) {
-      cleanPhone = "20" + cleanPhone;
-    }
-
+    if (cleanPhone.startsWith("01")) cleanPhone = "20" + cleanPhone.slice(1);
+    else if (!cleanPhone.startsWith("20") && cleanPhone.length === 10) cleanPhone = "20" + cleanPhone;
     const clinicName = patient.clinic?.name || "عيادة Docpoint";
-    const messageText = `مرحباً أستاذ/ة ${patient.fullName}،\nنتواصل معكم من فريق ${clinicName} للاطمئنان عليكم ومتابعة حالتكم الصحية.\nنتمنى لكم دوام الصحة والعافية!`;
-
-    window.open(
-      `https://wa.me/${cleanPhone}?text=${encodeURIComponent(messageText)}`,
-      "_blank",
-    );
+    const messageText = `مرحباً أستاذ/ة ${patient.fullName}،\nنتواصل معكم من فريق ${clinicName} للاطمئنان عليكم ومتابعة حالتكم الصحية.`;
+    window.open(`https://wa.me/${cleanPhone}?text=${encodeURIComponent(messageText)}`, "_blank");
   };
 
+  const TABS = [
+    { id: "visits", label: `الزيارات (${visits.length})`, icon: Clock },
+    { id: "pregnancy", label: `متابعة الحمل (${pregnancies.length})`, icon: Baby },
+    { id: "history", label: "التاريخ الطبي", icon: HeartPulse },
+    { id: "tests", label: `التحاليل (${tests.length})`, icon: FlaskConical },
+    { id: "medications", label: "الأدوية", icon: Pill },
+    { id: "alerts", label: `التنبيهات (${activeAlertsCount})`, icon: Bell },
+    { id: "assistant", label: "المساعد الملخص", icon: Sparkles },
+    { id: "reports", label: "التقارير الطبية", icon: FileCheck2 },
+  ];
+
+  const allergiesList = (patient.obgynHistory?.allergies || []).map((a) => a.text).filter(Boolean);
+
   return (
-    <section
-      className="min-h-screen bg-slate-50/70 p-4 sm:p-6 lg:p-8"
-      dir="rtl"
-    >
-      {/* ── Print Specific Styles ── */}
+    <section className="min-h-screen bg-slate-50/70 p-4 sm:p-6 lg:p-8" dir="rtl">
       <style>{`
         @media print {
           body * { visibility: hidden; }
-          #printable-patient-record, #printable-patient-record * { visibility: visible; }
-          #printable-patient-record { position: absolute; left: 0; top: 0; width: 100%; }
+          #printable-obgyn-report, #printable-obgyn-report * { visibility: visible; }
+          #printable-obgyn-report { position: absolute; left: 0; top: 0; width: 100%; border: none; box-shadow: none; }
         }
       `}</style>
 
-      <div
-        className="mx-auto max-w-7xl space-y-6"
-        id="printable-patient-record"
-      >
-        {/* ── Hero Profile Header Card ── */}
+      <div className="mx-auto max-w-7xl space-y-5">
+        {/* ── 1. Hero Patient Header & Quick Actions ── */}
         <motion.header
           initial={{ opacity: 0, y: -12 }}
           animate={{ opacity: 1, y: 0 }}
-          className="relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white/95 p-6 shadow-sm shadow-slate-200/50 backdrop-blur-md md:p-8"
+          className="print:hidden relative overflow-hidden rounded-3xl border border-slate-200/80 bg-white/95 p-5 sm:p-7 shadow-sm shadow-slate-200/50 backdrop-blur-md"
         >
-          {/* Subtle Ambient Radial Accents */}
           <div className="pointer-events-none absolute -left-20 -top-20 h-64 w-64 rounded-full bg-sky-100/50 blur-3xl" />
-          <div className="pointer-events-none absolute -right-20 -bottom-20 h-64 w-64 rounded-full bg-indigo-100/40 blur-3xl" />
 
-          <div className="relative flex flex-col justify-between gap-6 md:flex-row md:items-center">
-            {/* Patient Info */}
+          <div className="relative flex flex-col justify-between gap-5 lg:flex-row lg:items-center">
             <div className="flex items-start gap-4 min-w-0">
-              {/* Avatar */}
               <div
-                style={{
-                  background: isFemale
-                    ? "linear-gradient(135deg, rgb(184, 50, 83) 0%, rgb(208, 77, 109) 50%, rgb(227, 118, 143) 100%)" // وردي عنابي فاتح للأنثى
-                    : "linear-gradient(135deg, rgb(128, 32, 57) 0%, rgb(184, 50, 83) 50%, rgb(208, 77, 109) 100%)", // عنابي كلاسيكي ملكي
-                }}
                 className="flex h-16 w-16 shrink-0 items-center justify-center rounded-2xl text-white font-black text-lg shadow-sm"
+                style={{ background: SIGNATURE_GRADIENT }}
               >
                 {initials}
               </div>
 
               <div className="space-y-1.5 min-w-0">
                 <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-2xl font-black text-slate-900 md:text-3xl truncate">
+                  <h1 className="text-xl font-black text-slate-900 sm:text-2xl truncate">
                     {patient.fullName}
                   </h1>
-
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-sky-100 bg-sky-50 px-3 py-0.5 text-xs font-bold text-sky-800">
-                    <span className="h-1.5 w-1.5 rounded-full bg-[#38C698] animate-pulse" />
-                    ملف طبي رقمي
+                    <span className="h-1.5 w-1.5 rounded-full bg-emerald-500 animate-pulse" />
+                    ملف النساء والتوليد
                   </span>
+                  {activePregnancy && activePregMetrics && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50 px-3 py-0.5 text-xs font-bold text-emerald-800">
+                      <Baby size={13} />
+                      حامل ({activePregMetrics.weeks}w+{activePregMetrics.days}d)
+                    </span>
+                  )}
+                  {allergiesList.length > 0 && (
+                    <span className="inline-flex items-center gap-1 rounded-full border border-rose-200 bg-rose-50 px-2.5 py-0.5 text-[11px] font-bold text-rose-700">
+                      حساسية: {allergiesList.join("، ")}
+                    </span>
+                  )}
                 </div>
 
-                {/* Sub-details pills */}
-                <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-xs text-slate-500 md:text-sm">
+                <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs text-slate-500">
                   <span className="flex items-center gap-1 font-semibold text-slate-700">
                     <Calendar className="h-3.5 w-3.5 text-sky-600" />
-                    {patient.gender} · {patient.age} سنة
+                    {patient.age} سنة
                   </span>
-
                   {patient.phone && (
-                    <span
-                      className="flex items-center gap-1 font-semibold text-slate-700"
-                      dir="ltr"
-                    >
+                    <span className="flex items-center gap-1 font-semibold text-slate-700" dir="ltr">
                       <Phone className="h-3.5 w-3.5 text-sky-600" />
                       {patient.phone}
                     </span>
                   )}
-
                   {patient.clinic?.name && (
                     <span className="flex items-center gap-1 font-semibold text-slate-700">
                       <Building2 className="h-3.5 w-3.5 text-sky-600" />
                       {patient.clinic.name}
                     </span>
                   )}
-
-                  {patient.nationalId && (
-                    <span className="flex items-center gap-1 font-mono text-xs text-slate-500">
-                      الرقم القومي: {patient.nationalId}
-                    </span>
-                  )}
                 </div>
               </div>
             </div>
 
-            {/* Action Buttons */}
-            <div className="flex flex-wrap items-center gap-2.5">
-              {/* WhatsApp Quick */}
+            {/* Quick Action Buttons */}
+            <div className="flex flex-wrap items-center gap-2">
               {patient.phone && (
                 <button
                   type="button"
                   onClick={handleWhatsApp}
-                  title="مراسلة واتساب"
-                  className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 text-xs font-bold text-emerald-700 shadow-2xs transition hover:bg-emerald-100 active:scale-95"
+                  className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-3.5 text-xs font-bold text-emerald-700 hover:bg-emerald-100 transition"
                 >
-                  <MessageSquare size={14} className="text-emerald-600" />
-                  <span>تواصل واتساب</span>
+                  <MessageSquare size={14} />
+                  <span>واتساب</span>
                 </button>
               )}
-
-              {/* Print */}
               <button
                 type="button"
-                onClick={() => window.print()}
-                title="طباعة الملف الطبي"
-                className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-slate-200/80 bg-white px-3 text-xs font-bold text-slate-700 shadow-2xs transition hover:bg-slate-50 active:scale-95"
+                onClick={() => setActiveTab("reports")}
+                className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
               >
-                <Printer size={14} className="text-slate-600" />
-                <span className="hidden sm:inline">طباعة</span>
+                <Printer size={14} />
+                <span className="hidden sm:inline">التقرير</span>
               </button>
-
-              {/* Edit Patient */}
+              {isDoctor && (
+                <button
+                  type="button"
+                  onClick={() => setEditingPatient(true)}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-slate-200 bg-white px-3.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
+                >
+                  <Edit3 size={14} />
+                  <span>تعديل البيانات</span>
+                </button>
+              )}
+              {isDoctor && (
+                <button
+                  type="button"
+                  onClick={() => setShowDeleteConfirm(true)}
+                  className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-rose-200 bg-rose-50 px-3.5 text-xs font-bold text-rose-700 hover:bg-rose-100 transition"
+                >
+                  <Trash2 size={14} />
+                  <span>حذف الملف</span>
+                </button>
+              )}
               <button
                 type="button"
-                onClick={() => setEditingPatient(true)}
-                className="inline-flex h-10 items-center gap-1.5 rounded-2xl border border-slate-200/80 bg-white px-3.5 text-xs font-bold text-slate-700 shadow-2xs transition hover:bg-slate-50 active:scale-95"
-              >
-                <Edit3 size={14} className="text-slate-600" />
-                <span>تعديل البيانات</span>
-              </button>
-
-              {/* Add Visit Primary CTA */}
-              <button
-                type="button"
-                onClick={() => setShowForm(!showForm)}
-                className="inline-flex h-10 items-center gap-1.5 rounded-2xl px-4 text-xs font-bold text-white shadow-sm shadow-sky-600/20 transition active:scale-95"
+                onClick={() => setShowVisitModal(true)}
+                className="inline-flex h-10 items-center gap-1.5 rounded-2xl px-4 text-xs font-bold text-white shadow-sm transition active:scale-95"
                 style={{ background: SIGNATURE_GRADIENT }}
               >
-                {showForm ? <X size={15} /> : <Plus size={15} />}
-                <span>{showForm ? "إغلاق النموذج" : "تسجيل كشف جديد"}</span>
+                <Plus size={15} />
+                <span>تسجيل زيارة جديدة</span>
               </button>
             </div>
           </div>
         </motion.header>
 
-        {/* ── Metric Cards ── */}
-        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 sm:gap-4">
-          {/* Card 1: Total Visits */}
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.05 }}
-            className="rounded-2xl border border-slate-200/80 bg-white/95 p-4 shadow-2xs shadow-slate-200/40"
-          >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-500">
-                إجمالي الكشوفات
-              </span>
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-sky-50 text-sky-600 border border-sky-100">
-                <Stethoscope size={16} />
-              </span>
+        {/* ── 2. Quick Medical Summary KPIs ── */}
+        <div className="print:hidden grid grid-cols-2 lg:grid-cols-4 gap-3.5">
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs">
+            <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+              <span>إجمالي الكشوفات</span>
+              <Stethoscope size={16} className="text-sky-600" />
             </div>
-            <div className="mt-2 flex items-baseline gap-2">
-              <span className="text-2xl font-black text-slate-900">
-                {visits.length}
-              </span>
-              <span className="text-[11px] font-medium text-slate-400">
-                زيارة طبية
-              </span>
-            </div>
-          </motion.div>
+            <div className="mt-1.5 text-2xl font-black text-slate-900">{visits.length}</div>
+          </div>
 
-          {/* Card 2: Total Price */}
-          <motion.div
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={{ delay: 0.1 }}
-            className="rounded-2xl border border-slate-200/80 bg-white/95 p-4 shadow-2xs shadow-slate-200/40"
+          <div className="rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs">
+            <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+              <span>إجمالي أسعار الكشوفات</span>
+              <BadgeDollarSign size={16} className="text-sky-600" />
+            </div>
+            <div className="mt-1.5 text-2xl font-black text-slate-900">
+              {totalPrice.toLocaleString("ar-EG")} <span className="text-xs font-medium text-slate-400">ج.م</span>
+            </div>
+          </div>
+
+          <div
+            onClick={() => setActiveTab("pregnancy")}
+            className="cursor-pointer rounded-2xl border border-slate-200/80 bg-white p-4 shadow-2xs hover:border-sky-300 transition"
           >
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold text-slate-500">
-                إجمالي أسعار الكشوفات
-              </span>
-              <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-indigo-50 text-indigo-600 border border-indigo-100">
-                <BadgeDollarSign size={16} />
-              </span>
+            <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+              <span>ملف الحمل</span>
+              <Baby size={16} className="text-sky-600" />
             </div>
-            <div className="mt-2 flex items-baseline gap-1.5">
-              <span className="text-2xl font-black text-slate-900">
-                {totalPrice.toLocaleString("ar-EG")}
-              </span>
-              <span className="text-[11px] font-medium text-slate-400">
-                ج.م
-              </span>
+            <div className="mt-1.5 text-sm font-black text-slate-900">
+              {activePregnancy && activePregMetrics
+                ? `${activePregMetrics.weeks} أسبوع + ${activePregMetrics.days} يوم`
+                : pregnancies.length > 0
+                ? `${pregnancies.length} حمل سابق`
+                : "لا يوجد حمل نشط"}
             </div>
-          </motion.div>
+          </div>
+
+          <div
+            onClick={() => setActiveTab("alerts")}
+            className={`cursor-pointer rounded-2xl border p-4 shadow-2xs transition ${
+              activeAlertsCount > 0 ? "border-amber-200 bg-amber-50/40" : "border-slate-200/80 bg-white"
+            }`}
+          >
+            <div className="flex items-center justify-between text-xs font-bold text-slate-500">
+              <span>التنبيهات والمتابعة</span>
+              <Bell size={16} className={activeAlertsCount > 0 ? "text-amber-600" : "text-sky-600"} />
+            </div>
+            <div className="mt-1.5 text-2xl font-black text-slate-900">{activeAlertsCount}</div>
+          </div>
         </div>
 
-        {/* ── Add Visit Form (Expandable) ── */}
-        <AnimatePresence>
-          {showForm && (
-            <motion.form
-              initial={{ opacity: 0, height: 0 }}
-              animate={{ opacity: 1, height: "auto" }}
-              exit={{ opacity: 0, height: 0 }}
-              onSubmit={addVisit}
-              className="overflow-hidden rounded-3xl border border-slate-200/80 bg-white/95 p-6 shadow-sm shadow-slate-200/50 backdrop-blur-md md:p-8"
-            >
-              <div className="mb-5 flex items-center justify-between border-b border-slate-100 pb-4">
-                <div className="flex items-center gap-2.5">
-                  <span
-                    className="flex h-8 w-8 items-center justify-center rounded-xl text-white shadow-xs"
-                    style={{ background: SIGNATURE_GRADIENT }}
-                  >
-                    <Stethoscope size={16} />
-                  </span>
-                  <div>
-                    <h3 className="text-sm font-black text-slate-900">
-                      تسجيل كشف أو زيارة طبية جديدة
-                    </h3>
-                    <p className="text-[11px] font-medium text-slate-400">
-                      إضافة التشخيص الطبي، الوصفة العلاجية، وسعر الكشف
-                    </p>
+        {/* ── 3. Section Tabs Navigation ── */}
+        <div className="print:hidden flex items-center gap-1.5 overflow-x-auto pb-1">
+          {TABS.map((tab) => {
+            const Icon = tab.icon;
+            const active = activeTab === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setActiveTab(tab.id)}
+                className={`inline-flex shrink-0 items-center gap-1.5 rounded-2xl px-3.5 py-2.5 text-xs font-extrabold transition ${
+                  active
+                    ? "text-white shadow-sm"
+                    : "bg-white text-slate-600 border border-slate-200/80 hover:bg-slate-100"
+                }`}
+                style={active ? { background: SIGNATURE_GRADIENT } : undefined}
+              >
+                <Icon size={15} />
+                <span>{tab.label}</span>
+              </button>
+            );
+          })}
+        </div>
+
+        {/* ── 4. Active Tab Content ── */}
+        {activeTab === "visits" && (
+          <div className="grid grid-cols-1 gap-6 lg:grid-cols-3 items-start">
+            {/* Sidebar Panels */}
+            <aside className="space-y-6">
+              {/* General Medical Notes */}
+              <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-2xs">
+                <div className="mb-3 flex items-center justify-between border-b border-slate-100 pb-2.5">
+                  <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
+                    <FileText className="h-4 w-4 text-sky-600" />
+                    <span>الملاحظات الطبية العامة</span>
                   </div>
-                </div>
-
-                <button
-                  type="button"
-                  onClick={() => setShowForm(false)}
-                  className="rounded-lg p-1 text-slate-400 hover:bg-slate-100 transition"
-                >
-                  <X size={16} />
-                </button>
-              </div>
-
-              <div className="grid grid-cols-1 gap-4 md:grid-cols-3">
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold text-slate-700">
-                    نوع الكشف
-                  </label>
-                  <div className="relative">
-                    <select
-                      required
-                      name="title"
-                      defaultValue=""
-                      className="w-full appearance-none rounded-2xl border border-slate-200 bg-slate-50/60 p-3 pr-4 pl-10 text-xs text-slate-900 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100"
-                    >
-                      <option value="" disabled>
-                        اختر نوع الكشف الطبي...
-                      </option>
-                      {checkupTypes.map((type) => (
-                        <option key={type._id} value={type.name}>
-                          {type.name}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold text-slate-700">
-                    الفرع / العيادة
-                  </label>
-                  <div className="relative">
-                    <select
-                      required
-                      name="clinic"
-                      defaultValue={patient.clinic?._id || ""}
-                      className="w-full appearance-none rounded-2xl border border-slate-200 bg-slate-50/60 p-3 pr-4 pl-10 text-xs text-slate-900 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100"
-                    >
-                      {clinics.map((clinic) => (
-                        <option key={clinic._id} value={clinic._id}>
-                          {clinic.name}
-                        </option>
-                      ))}
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
-                  </div>
-                </div>
-
-                <div>
-                  <label className="mb-1.5 block text-xs font-bold text-slate-700">
-                    سعر الكشف (ج)
-                  </label>
-                  <input
-                    required
-                    name="price"
-                    type="number"
-                    min="0"
-                    placeholder="0"
-                    value={newPrice}
-                    onChange={(e) => setNewPrice(e.target.value)}
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-900 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100"
-                  />
-                </div>
-
-                <div className="md:col-span-3 grid grid-cols-1 md:grid-cols-3 gap-4 pt-2 border-t border-slate-100">
-                  <div>
-                    <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-sky-800">
-                      <Stethoscope size={14} className="text-sky-600" />
-                      <span>التشخيص الطبي</span>
-                    </label>
-                    <textarea
-                      name="diagnosis"
-                      rows={3}
-                      placeholder="التشخيص المبدئي أو النهائي للحالة..."
-                      className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-3 text-xs outline-none focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-sky-800">
-                      <FileText size={14} className="text-sky-600" />
-                      <span>الوصفة الطبية والعلاج</span>
-                    </label>
-                    <textarea
-                      name="treatmentPlan"
-                      rows={3}
-                      placeholder="الأدوية، الجرعات، التوصيات الطبية..."
-                      className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-3 text-xs outline-none focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1.5 flex items-center gap-1.5 text-xs font-bold text-sky-800">
-                      <Edit3 size={14} className="text-sky-600" />
-                      <span>ملاحظات طبية خاصة</span>
-                    </label>
-                    <textarea
-                      name="clinicalNotes"
-                      rows={3}
-                      placeholder="ملاحظات متابعة أو تعليمات سريرية..."
-                      className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-3 text-xs outline-none focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100"
-                    />
-                  </div>
-                </div>
-
-                <div className="md:col-span-3 flex justify-end gap-3 pt-4 border-t border-slate-100">
-                  <button
-                    type="button"
-                    onClick={() => setShowForm(false)}
-                    className="rounded-2xl border border-slate-200 px-5 py-2.5 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition"
-                  >
-                    إلغاء
-                  </button>
-                  <button
-                    type="submit"
-                    disabled={loadingAction}
-                    className="inline-flex items-center gap-2 rounded-2xl px-6 py-2.5 text-xs font-bold text-white shadow-sm transition active:scale-95 disabled:opacity-50"
-                    style={{ background: SIGNATURE_GRADIENT }}
-                  >
-                    {loadingAction ? (
-                      <RefreshCw size={16} className="animate-spin" />
-                    ) : (
-                      <Check size={16} />
-                    )}
-                    <span>حفظ واعتماد الكشف الطبي</span>
-                  </button>
-                </div>
-              </div>
-            </motion.form>
-          )}
-        </AnimatePresence>
-
-        {/* ── Main Layout ── */}
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-3 items-start">
-          {/* ════════════ Left Column (Sidebar Panels) ════════════ */}
-          <aside className="space-y-6">
-            {/* Panel 1: Visits & Financial Summary */}
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.1 }}
-              className="rounded-3xl border border-slate-200/80 bg-white/95 p-6 shadow-sm shadow-slate-200/50 backdrop-blur-md"
-            >
-              <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
-                <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-                  <BadgeDollarSign className="h-4 w-4 text-sky-600" />
-                  <span>ملخص الكشوفات والحسابات</span>
-                </div>
-              </div>
-
-              <div className="space-y-2.5">
-                <div className="flex items-center justify-between rounded-2xl border border-slate-100 bg-slate-50/70 p-3">
-                  <span className="text-xs font-semibold text-slate-500">
-                    عدد الكشوفات
-                  </span>
-                  <b className="text-sm font-black text-slate-800">
-                    {visits.length}
-                  </b>
-                </div>
-
-                <div className="flex items-center justify-between rounded-2xl border border-sky-100 bg-sky-50/60 p-3">
-                  <span className="text-xs font-semibold text-sky-700">
-                    إجمالي أسعار الكشوفات
-                  </span>
-                  <b className="text-sm font-black text-sky-900">
-                    {totalPrice.toLocaleString("ar-EG")} ج
-                  </b>
-                </div>
-              </div>
-            </motion.div>
-
-            {/* Panel 2: General Medical Notes */}
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.15 }}
-              className="rounded-3xl border border-slate-200/80 bg-white/95 p-6 shadow-sm shadow-slate-200/50 backdrop-blur-md"
-            >
-              <div className="mb-4 flex items-center justify-between border-b border-slate-100 pb-3">
-                <div className="flex items-center gap-2 text-xs font-bold text-slate-800">
-                  <FileText className="h-4 w-4 text-sky-600" />
-                  <span>الملاحظات الطبية العامة</span>
-                </div>
-                {!editingNotes &&
-                  (admin?.username === "docpoint" ||
-                    admin?.role === "doctor" ||
-                    admin?.role === "developer") && (
+                  {!editingNotes && isDoctor && (
                     <button
                       type="button"
                       onClick={() => setEditingNotes(true)}
@@ -710,107 +558,76 @@ export default function PatientProfile() {
                       <span>تعديل</span>
                     </button>
                   )}
+                </div>
+
+                {editingNotes ? (
+                  <form onSubmit={handleUpdateNotes} className="space-y-3">
+                    <textarea
+                      name="medicalNotes"
+                      defaultValue={patient.medicalNotes || ""}
+                      placeholder="اكتب الملاحظات الطبية العامة..."
+                      className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-800 outline-none focus:border-sky-500 focus:bg-white"
+                      rows={4}
+                    />
+                    <div className="flex gap-2">
+                      <button
+                        type="submit"
+                        disabled={loadingAction}
+                        className="flex-1 rounded-xl py-2 text-xs font-bold text-white"
+                        style={{ background: SIGNATURE_GRADIENT }}
+                      >
+                        حفظ التعديل
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setEditingNotes(false)}
+                        className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600"
+                      >
+                        إلغاء
+                      </button>
+                    </div>
+                  </form>
+                ) : (
+                  <p className="text-xs leading-relaxed text-slate-600">
+                    {patient.medicalNotes || "لا توجد ملاحظات طبية عامة مسجلة حتى الآن."}
+                  </p>
+                )}
               </div>
 
-              {editingNotes ? (
-                <form onSubmit={handleUpdateNotes} className="space-y-3">
-                  <textarea
-                    name="medicalNotes"
-                    defaultValue={patient.medicalNotes || ""}
-                    placeholder="اكتب الملاحظات الطبية، الحساسية، الأمراض المزمنة..."
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-800 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100"
-                    rows={4}
-                  />
-                  <div className="flex gap-2">
-                    <button
-                      type="submit"
-                      disabled={loadingAction}
-                      className="flex-1 rounded-xl py-2 text-xs font-bold text-white shadow-sm transition active:scale-95"
-                      style={{ background: SIGNATURE_GRADIENT }}
-                    >
-                      {loadingAction ? (
-                        <RefreshCw size={13} className="animate-spin mx-auto" />
-                      ) : (
-                        "حفظ التعديل"
-                      )}
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setEditingNotes(false)}
-                      className="rounded-xl border border-slate-200 px-4 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50 transition"
-                    >
-                      إلغاء
-                    </button>
+              {/* Registration Info */}
+              <div className="rounded-3xl border border-slate-200/80 bg-white p-5 shadow-2xs">
+                <div className="mb-3 flex items-center gap-2 border-b border-slate-100 pb-2.5 text-xs font-bold text-slate-800">
+                  <ShieldCheck className="h-4 w-4 text-sky-600" />
+                  <span>بيانات التسجيل</span>
+                </div>
+                <div className="space-y-2 text-xs text-slate-600">
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">سُجل بواسطة:</span>
+                    <b className="text-slate-800">{patient.createdBy?.name || patient.createdBy?.username || "سجل عام"}</b>
                   </div>
-                </form>
-              ) : (
-                <p className="text-xs leading-relaxed text-slate-600">
-                  {patient.medicalNotes ||
-                    "لا توجد ملاحظات طبية عامة مسجلة في ملف المريض حتى الآن."}
-                </p>
-              )}
-            </motion.div>
-
-            {/* Panel 3: Registration Info */}
-            <motion.div
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              transition={{ delay: 0.2 }}
-              className="rounded-3xl border border-slate-200/80 bg-white/95 p-6 shadow-sm shadow-slate-200/50 backdrop-blur-md"
-            >
-              <div className="mb-3 flex items-center gap-2 border-b border-slate-100 pb-3 text-xs font-bold text-slate-800">
-                <ShieldCheck className="h-4 w-4 text-sky-600" />
-                <span>بيانات التسجيل والاعتماد</span>
-              </div>
-
-              <div className="space-y-2 text-xs text-slate-600">
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">سُجل بواسطة:</span>
-                  <span className="font-bold text-slate-800">
-                    {patient.createdBy?.name ||
-                      patient.createdBy?.username ||
-                      "سجل عام"}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">تاريخ التسجيل:</span>
-                  <span className="font-semibold text-slate-700">
-                    {new Date(patient.createdAt).toLocaleDateString("ar-EG", {
-                      year: "numeric",
-                      month: "long",
-                      day: "numeric",
-                    })}
-                  </span>
-                </div>
-                <div className="flex items-center justify-between">
-                  <span className="text-slate-400">الجنسية:</span>
-                  <span className="font-semibold text-slate-700">
-                    {patient.nationality || "مصري"}
-                  </span>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">تاريخ التسجيل:</span>
+                    <span className="font-semibold">{formatArDate(patient.createdAt)}</span>
+                  </div>
+                  <div className="flex justify-between">
+                    <span className="text-slate-400">الجنسية:</span>
+                    <span className="font-semibold">{patient.nationality || "مصري"}</span>
+                  </div>
                 </div>
               </div>
-            </motion.div>
-          </aside>
+            </aside>
 
-          {/* ════════════ Right Column (Visits Timeline) ════════════ */}
-          <div className="space-y-6 lg:col-span-2">
-            <motion.section
-              initial={{ opacity: 0, y: 12 }}
-              animate={{ opacity: 1, y: 0 }}
-              className="rounded-3xl border border-slate-200/80 bg-white/95 p-6 shadow-sm shadow-slate-200/50 backdrop-blur-md"
-            >
-              <div className="mb-6 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-4">
+            {/* Visits Timeline */}
+            <div className="lg:col-span-2 rounded-3xl border border-slate-200/80 bg-white p-5 sm:p-6 shadow-2xs">
+              <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between border-b border-slate-100 pb-4">
                 <div className="flex items-center gap-2 font-black text-slate-900">
                   <Clock className="h-5 w-5 text-sky-600" />
                   <span>السجل الطبي وتاريخ الزيارات ({visits.length})</span>
                 </div>
 
                 {visits.length > 0 && (
-                  <div className="relative min-w-[200px]">
-                    <Search
-                      size={14}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none"
-                    />
+                  <div className="relative min-w-[210px]">
+                    <Search size={14} className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 pointer-events-none" />
                     <input
                       type="text"
                       value={visitSearch}
@@ -832,158 +649,184 @@ export default function PatientProfile() {
               </div>
 
               {filteredVisits.length > 0 ? (
-                <div className="space-y-4">
-                  <div className="relative space-y-6 border-r-2 border-sky-100 pr-5 mr-2">
-                    {filteredVisits.map((visit) => {
-                      const visitPrice = Number(
-                        visit.price ?? visit.cost ?? visit.amount ?? 0,
-                      );
+                <div className="relative space-y-5 border-r-2 border-sky-100 pr-5 mr-2">
+                  {filteredVisits.map((visit) => {
+                    const visitPrice = Number(visit.price ?? visit.cost ?? visit.amount ?? 0);
+                    return (
+                      <div
+                        key={visit._id}
+                        className="relative rounded-2xl border border-slate-200/80 bg-slate-50/50 p-4 sm:p-5 transition hover:border-sky-200 hover:bg-white"
+                      >
+                        <div className="absolute -right-[27px] top-6 h-3.5 w-3.5 rounded-full border-2 border-white bg-sky-600 shadow-2xs" />
 
-                      return (
-                        <motion.div
-                          key={visit._id}
-                          initial={{ opacity: 0, x: -10 }}
-                          animate={{ opacity: 1, x: 0 }}
-                          className="relative rounded-2xl border border-slate-200/80 bg-slate-50/50 p-5 transition hover:border-sky-200 hover:bg-white hover:shadow-xs"
-                        >
-                          <div className="absolute -right-[27px] top-6 h-3.5 w-3.5 rounded-full border-2 border-white bg-sky-600 shadow-2xs" />
-
-                          <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-start">
-                            <div>
-                              <div className="flex items-center gap-2">
-                                <h4 className="text-sm font-black text-slate-900">
-                                  {visit.title}
-                                </h4>
-                                {(admin?.username === "docpoint" ||
-                                  admin?.role === "doctor" ||
-                                  admin?.role === "developer") && (
-                                  <button
-                                    type="button"
-                                    onClick={() => {
-                                      setEditingVisit({
-                                        ...visit,
-                                        price: visitPrice,
-                                        diagnosis:
-                                          visit.diagnosis || visit.notes || "",
-                                        treatmentPlan:
-                                          visit.treatmentPlan || "",
-                                        clinicalNotes:
-                                          visit.clinicalNotes || "",
-                                        financialNotes:
-                                          visit.financialNotes || "",
-                                      });
-                                    }}
-                                    className="rounded-lg p-1 text-slate-400 hover:bg-sky-50 hover:text-sky-600 transition"
-                                    title="تعديل تفاصيل الكشف والملاحظات"
-                                  >
-                                    <Edit3 size={14} />
-                                  </button>
-                                )}
-                              </div>
-
-                              <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-400">
-                                <span className="flex items-center gap-1 font-semibold text-slate-600">
-                                  <Calendar
-                                    size={12}
-                                    className="text-sky-600"
-                                  />
-                                  {new Date(
-                                    visit.visitDate || visit.createdAt,
-                                  ).toLocaleDateString("ar-EG", {
-                                    weekday: "long",
-                                    day: "numeric",
-                                    month: "long",
-                                    year: "numeric",
-                                  })}
+                        <div className="flex flex-col justify-between gap-2 sm:flex-row sm:items-start">
+                          <div>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <h4 className="text-sm font-black text-slate-900">{visit.title}</h4>
+                              {visit.isPregnancyFollowUp && (
+                                <span className="rounded-lg bg-sky-50 border border-sky-200 px-2 py-0.5 text-[10px] font-bold text-sky-800">
+                                  متابعة حمل
                                 </span>
-                                {visit.clinic?.name && (
-                                  <span className="flex items-center gap-1 font-medium text-slate-500">
-                                    <Building2
-                                      size={12}
-                                      className="text-sky-600"
-                                    />
-                                    {visit.clinic.name}
-                                  </span>
-                                )}
-                              </div>
+                              )}
+                              {isDoctor && (
+                                <button
+                                  type="button"
+                                  onClick={() => setEditingVisit(visit)}
+                                  className="rounded-lg p-1 text-slate-400 hover:bg-sky-50 hover:text-sky-600"
+                                  title="تعديل تفاصيل الزيارة"
+                                >
+                                  <Edit3 size={14} />
+                                </button>
+                              )}
                             </div>
-
-                            <div className="flex flex-wrap items-center gap-2 text-xs">
-                              <span className="rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1 font-bold text-sky-900 shadow-2xs">
-                                سعر الكشف: {visitPrice.toLocaleString("ar-EG")}{" "}
-                                ج
+                            <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-slate-500">
+                              <span className="flex items-center gap-1 font-semibold">
+                                <Calendar size={12} className="text-sky-600" />
+                                {formatArDate(visit.visitDate || visit.createdAt, true)}
                               </span>
+                              {visit.clinic?.name && (
+                                <span className="flex items-center gap-1">
+                                  <Building2 size={12} className="text-sky-600" />
+                                  {visit.clinic.name}
+                                </span>
+                              )}
                             </div>
                           </div>
 
-                          <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-                            <div className="rounded-2xl border border-sky-100 bg-sky-50/50 p-3 text-slate-700">
-                              <div className="flex items-center gap-1.5 font-bold text-sky-800 mb-1">
-                                <Stethoscope
-                                  size={13}
-                                  className="text-sky-600"
-                                />
-                                <span>التشخيص الطبي:</span>
-                              </div>
-                              <p className="leading-relaxed">
-                                {visit.diagnosis || visit.notes || (
-                                  <span className="text-slate-400 italic">
-                                    لم يُسجل تشخيص
-                                  </span>
-                                )}
-                              </p>
-                            </div>
+                          <span className="self-start rounded-xl border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-bold text-sky-900">
+                            سعر الكشف: {visitPrice.toLocaleString("ar-EG")} ج
+                          </span>
+                        </div>
 
-                            <div className="rounded-2xl border border-indigo-100 bg-indigo-50/40 p-3 text-slate-700">
-                              <div className="flex items-center gap-1.5 font-bold text-indigo-800 mb-1">
-                                <FileText
-                                  size={13}
-                                  className="text-indigo-600"
-                                />
-                                <span>العلاج والوصفة:</span>
-                              </div>
-                              <p className="leading-relaxed">
-                                {visit.treatmentPlan || (
-                                  <span className="text-slate-400 italic">
-                                    لا توجد وصفة مسجلة
-                                  </span>
-                                )}
-                              </p>
-                            </div>
-
-                            <div className="rounded-2xl border border-slate-200/80 bg-white p-3 text-slate-700">
-                              <div className="flex items-center gap-1.5 font-bold text-slate-800 mb-1">
-                                <Edit3 size={13} className="text-slate-600" />
-                                <span>ملاحظات طبية خاصة:</span>
-                              </div>
-                              <p className="leading-relaxed">
-                                {visit.clinicalNotes || (
-                                  <span className="text-slate-400 italic">
-                                    لا توجد ملاحظات خاصة
-                                  </span>
-                                )}
-                              </p>
-                            </div>
+                        {/* Symptoms & Chief Complaint */}
+                        {(visit.chiefComplaint || (visit.symptoms && visit.symptoms.length > 0)) && (
+                          <div className="mt-3 flex flex-wrap items-center gap-1.5 text-[11px]">
+                            {visit.chiefComplaint && (
+                              <span className="rounded-lg bg-white border border-slate-200 px-2 py-0.5 font-bold text-slate-700">
+                                الشكوى: {visit.chiefComplaint}
+                              </span>
+                            )}
+                            {visit.symptoms?.map((s, i) => (
+                              <span key={i} className="rounded-lg bg-amber-50 border border-amber-200 px-2 py-0.5 font-semibold text-amber-800">
+                                {s}
+                              </span>
+                            ))}
                           </div>
-                        </motion.div>
-                      );
-                    })}
-                  </div>
+                        )}
+
+                        <div className="mt-3 grid grid-cols-1 md:grid-cols-3 gap-2.5 text-xs">
+                          <div className="rounded-2xl border border-sky-100 bg-sky-50/50 p-3 text-slate-700">
+                            <div className="font-bold text-sky-800 mb-1">التشخيص الطبي:</div>
+                            <p className="leading-relaxed">{visit.diagnosis || visit.notes || "لم يُسجل تشخيص"}</p>
+                          </div>
+                          <div className="rounded-2xl border border-indigo-100 bg-indigo-50/40 p-3 text-slate-700">
+                            <div className="font-bold text-indigo-800 mb-1">العلاج والوصفة:</div>
+                            <p className="leading-relaxed">{visit.treatmentPlan || "لا توجد وصفة مسجلة"}</p>
+                          </div>
+                          <div className="rounded-2xl border border-slate-200/80 bg-white p-3 text-slate-700">
+                            <div className="font-bold text-slate-800 mb-1">ملاحظات طبية:</div>
+                            <p className="leading-relaxed">{visit.clinicalNotes || "لا توجد ملاحظات"}</p>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
               ) : (
-                <div className="py-14 text-center text-xs text-slate-400">
+                <div className="py-12 text-center text-xs text-slate-400">
                   <FileText className="mx-auto mb-2 h-8 w-8 text-slate-300" />
-                  <p>
-                    {visitSearch
-                      ? `لا توجد نتائج تطابق بحثك عن "${visitSearch}".`
-                      : "لا توجد زيارات مسجلة للمريض حتى الآن."}
-                  </p>
+                  <p>{visitSearch ? `لا توجد نتائج تطابق "${visitSearch}".` : "لا توجد زيارات مسجلة للمريضة حتى الآن."}</p>
                 </div>
               )}
-            </motion.section>
+            </div>
           </div>
-        </div>
+        )}
+
+        {activeTab === "pregnancy" && (
+          <PregnancyTab
+            patientId={id}
+            pregnancies={pregnancies}
+            onRefresh={load}
+            isDoctor={isDoctor}
+          />
+        )}
+
+        {activeTab === "history" && (
+          <MedicalHistoryTab patient={patient} onRefresh={load} isDoctor={isDoctor} />
+        )}
+
+        {activeTab === "tests" && (
+          <TestsTab
+            patientId={id}
+            tests={tests}
+            visits={visits}
+            pregnancies={pregnancies}
+            onRefresh={load}
+            isDoctor={isDoctor}
+          />
+        )}
+
+        {activeTab === "medications" && (
+          <MedicationsTab
+            medications={medications}
+            patient={patient}
+            activePregnancy={activePregnancy}
+            onRefreshMedications={loadLibraries}
+            isDoctor={isDoctor}
+          />
+        )}
+
+        {activeTab === "alerts" && (
+          <AlertsTab
+            patientId={id}
+            alertsData={alertsData}
+            onRefresh={load}
+            isDoctor={isDoctor}
+          />
+        )}
+
+        {activeTab === "assistant" && (
+          <ClinicalSummaryAssistant
+            patient={patient}
+            visits={visits}
+            pregnancies={pregnancies}
+            tests={tests}
+          />
+        )}
+
+        {activeTab === "reports" && (
+          <ReportsTab
+            patient={patient}
+            visits={visits}
+            pregnancies={pregnancies}
+            tests={tests}
+          />
+        )}
       </div>
+
+      {/* ── Smart Visit Modal (Create / Edit) ── */}
+      <AnimatePresence>
+        {(showVisitModal || editingVisit) && (
+          <VisitAssistantModal
+            mode={editingVisit ? "edit" : "create"}
+            initialVisit={editingVisit}
+            patient={patient}
+            clinics={clinics}
+            checkupTypes={checkupTypes}
+            templates={templates}
+            medications={medications}
+            activePregnancy={activePregnancy}
+            canEditTemplates={isDoctor}
+            onToggleFavorite={handleToggleFavoriteTemplate}
+            onSubmit={editingVisit ? handleUpdateVisit : handleCreateVisit}
+            onClose={() => {
+              setShowVisitModal(false);
+              setEditingVisit(null);
+            }}
+            loadingAction={loadingAction}
+          />
+        )}
+      </AnimatePresence>
 
       {/* ── Modal: Edit Patient Info ── */}
       <AnimatePresence>
@@ -994,142 +837,49 @@ export default function PatientProfile() {
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.96 }}
               onSubmit={handleUpdatePatient}
-              className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl md:p-7"
+              className="max-h-[90vh] w-full max-w-2xl overflow-y-auto rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl"
             >
               <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                <div className="flex items-center gap-2">
-                  <span
-                    className="flex h-8 w-8 items-center justify-center rounded-xl text-white shadow-xs"
-                    style={{ background: SIGNATURE_GRADIENT }}
-                  >
-                    <Edit3 size={15} />
-                  </span>
-                  <h3 className="text-sm font-black text-slate-900">
-                    تعديل بيانات المريض
-                  </h3>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setEditingPatient(false)}
-                  className="rounded-lg p-1 text-slate-400 hover:text-slate-600 transition"
-                >
+                <h3 className="text-sm font-black text-slate-900">تعديل بيانات المريضة</h3>
+                <button type="button" onClick={() => setEditingPatient(false)} className="text-slate-400">
                   <X size={16} />
                 </button>
               </div>
-
-              <div className="mt-5 grid gap-4 sm:grid-cols-2">
+              <div className="mt-4 grid gap-4 sm:grid-cols-2 text-xs">
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    الاسم الكامل
-                  </label>
-                  <input
-                    required
-                    name="fullName"
-                    defaultValue={patient.fullName}
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-900 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100"
-                  />
+                  <label className="font-bold block mb-1">الاسم الكامل</label>
+                  <input required name="fullName" defaultValue={patient.fullName} className="w-full rounded-2xl border border-slate-200 p-2.5" />
                 </div>
-
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    رقم الهاتف
-                  </label>
-                  <input
-                    required
-                    name="phone"
-                    defaultValue={patient.phone}
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-900 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100"
-                  />
+                  <label className="font-bold block mb-1">رقم الهاتف</label>
+                  <input required name="phone" defaultValue={patient.phone} className="w-full rounded-2xl border border-slate-200 p-2.5" />
                 </div>
-
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    العمر
-                  </label>
-                  <input
-                    required
-                    min="0"
-                    max="150"
-                    type="number"
-                    name="age"
-                    defaultValue={patient.age}
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-900 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100"
-                  />
+                  <label className="font-bold block mb-1">العمر</label>
+                  <input required type="number" name="age" defaultValue={patient.age} className="w-full rounded-2xl border border-slate-200 p-2.5" />
                 </div>
-
                 <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    النوع / الجنس
-                  </label>
-                  <select
-                    name="gender"
-                    defaultValue={patient.gender}
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-900 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100"
-                  >
-                    <option value="ذكر">ذكر</option>
-                    <option value="أنثى">أنثى</option>
-                  </select>
+                  <label className="font-bold block mb-1">الجنسية</label>
+                  <input required name="nationality" defaultValue={patient.nationality} className="w-full rounded-2xl border border-slate-200 p-2.5" />
                 </div>
-
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    الجنسية
-                  </label>
-                  <input
-                    required
-                    name="nationality"
-                    defaultValue={patient.nationality}
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-900 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    الرقم القومي
-                  </label>
-                  <input
-                    name="nationalId"
-                    defaultValue={patient.nationalId || ""}
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-900 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100"
-                  />
-                </div>
-
                 <div className="sm:col-span-2">
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    الفرع / العيادة
-                  </label>
-                  <select
-                    name="clinic"
-                    defaultValue={patient.clinic?._id || ""}
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-3 text-xs text-slate-900 outline-none transition focus:border-sky-500 focus:bg-white focus:ring-4 focus:ring-sky-100"
-                  >
-                    {clinics.map((clinic) => (
-                      <option key={clinic._id} value={clinic._id}>
-                        {clinic.name}
-                      </option>
+                  <label className="font-bold block mb-1">الرقم القومي (اختياري)</label>
+                  <input name="nationalId" defaultValue={patient.nationalId || ""} className="w-full rounded-2xl border border-slate-200 p-2.5" />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="font-bold block mb-1">الفرع / العيادة</label>
+                  <select name="clinic" defaultValue={patient.clinic?._id || ""} className="w-full rounded-2xl border border-slate-200 p-2.5">
+                    {clinics.map((c) => (
+                      <option key={c._id} value={c._id}>{c.name}</option>
                     ))}
                   </select>
                 </div>
               </div>
-
-              <div className="mt-6 flex gap-2.5 border-t border-slate-100 pt-4">
-                <button
-                  type="submit"
-                  disabled={loadingAction}
-                  className="flex-1 rounded-2xl py-3 text-xs font-bold text-white shadow-sm transition active:scale-95 disabled:opacity-50"
-                  style={{ background: SIGNATURE_GRADIENT }}
-                >
-                  {loadingAction ? (
-                    <RefreshCw size={14} className="animate-spin mx-auto" />
-                  ) : (
-                    "حفظ التعديلات"
-                  )}
+              <div className="mt-5 flex gap-2.5">
+                <button type="submit" disabled={loadingAction} className="flex-1 rounded-2xl py-2.5 text-xs font-bold text-white" style={{ background: SIGNATURE_GRADIENT }}>
+                  حفظ التعديلات
                 </button>
-                <button
-                  type="button"
-                  onClick={() => setEditingPatient(false)}
-                  className="rounded-2xl border border-slate-200 bg-white px-5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
-                >
+                <button type="button" onClick={() => setEditingPatient(false)} className="rounded-2xl border border-slate-200 px-5 text-xs font-bold">
                   إلغاء
                 </button>
               </div>
@@ -1138,170 +888,46 @@ export default function PatientProfile() {
         )}
       </AnimatePresence>
 
-      {/* ── Modal: Edit Visit ── */}
+      {/* ── Modal: Confirm Delete Patient ── */}
       <AnimatePresence>
-        {editingVisit && (
-          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/40 backdrop-blur-xs">
+        {showDeleteConfirm && (
+          <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-900/45 backdrop-blur-xs">
             <motion.div
               initial={{ opacity: 0, scale: 0.95 }}
               animate={{ opacity: 1, scale: 1 }}
               exit={{ opacity: 0, scale: 0.95 }}
-              className="w-full max-w-lg rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl max-h-[90vh] overflow-y-auto"
+              className="w-full max-w-md rounded-3xl border border-slate-200 bg-white p-6 shadow-2xl space-y-4 text-center"
             >
-              <div className="flex items-center justify-between border-b border-slate-100 pb-4">
-                <div className="flex items-center gap-2">
-                  <span
-                    className="flex h-8 w-8 items-center justify-center rounded-xl text-white shadow-xs"
-                    style={{ background: SIGNATURE_GRADIENT }}
-                  >
-                    <Edit3 size={15} />
-                  </span>
-                  <h4 className="text-sm font-black text-slate-900">
-                    تعديل تفاصيل الكشف
-                  </h4>
-                </div>
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-rose-50 text-rose-600 border border-rose-100">
+                <Trash2 size={22} />
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="text-base font-black text-slate-900">
+                  تأكيد حذف ملف المريضة
+                </h3>
+                <p className="text-xs leading-relaxed text-slate-500">
+                  هل أنت متأكد من حذف ملف{" "}
+                  <b className="text-slate-800">{patient.fullName}</b>؟ سيتم حذف جميع الزيارات، ملفات الحمل، التحاليل، والتنبيهات المرتبطة به نهائيًا ولا يمكن التراجع عن هذا الإجراء.
+                </p>
+              </div>
+              <div className="flex gap-2.5 pt-2">
                 <button
                   type="button"
-                  onClick={() => setEditingVisit(null)}
-                  className="rounded-lg p-1 text-slate-400 hover:text-slate-600 transition"
+                  onClick={() => setShowDeleteConfirm(false)}
+                  disabled={loadingAction}
+                  className="flex-1 rounded-2xl border border-slate-200 bg-white py-2.5 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
                 >
-                  <X size={16} />
+                  إلغاء
+                </button>
+                <button
+                  type="button"
+                  onClick={handleDeletePatient}
+                  disabled={loadingAction}
+                  className="flex-1 rounded-2xl bg-rose-600 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-rose-700 transition disabled:opacity-50"
+                >
+                  {loadingAction ? "جارٍ الحذف..." : "تأكيد الحذف النهائي"}
                 </button>
               </div>
-
-              <form onSubmit={handleUpdateVisit} className="mt-4 space-y-4">
-               <div>
-  <label className="mb-1.5 block text-xs font-bold text-slate-700">
-    نوع الكشف الطبي
-  </label>
-  <div className="relative">
-    <select
-      required
-      value={editingVisit.title || ""}
-      onChange={(e) =>
-        setEditingVisit({
-          ...editingVisit,
-          title: e.target.value,
-        })
-      }
-      className="w-full appearance-none rounded-2xl border border-slate-200 bg-slate-50/60 p-2.5 pr-4 pl-10 text-xs font-bold text-slate-900 outline-none transition focus:border-[#b83253] focus:bg-white focus:ring-4 focus:ring-[#fdf2f4]"
-    >
-      <option value="" disabled>
-        اختر نوع الكشف الطبي...
-      </option>
-      {checkupTypes && checkupTypes.length > 0 ? (
-        checkupTypes.map((type) => (
-          <option key={type._id} value={type.name}>
-            {type.name}
-          </option>
-        ))
-      ) : (
-        <option value={editingVisit.title || ""}>
-          {editingVisit.title || "جارٍ تحميل أنواع الكشف..."}
-        </option>
-      )}
-    </select>
-    <ChevronDown className="pointer-events-none absolute left-3.5 top-3 h-4 w-4 text-slate-400" />
-  </div>
-</div>
-
-                <div>
-                  <label className="text-xs font-bold text-slate-700 block mb-1">
-                    سعر الكشف (ج)
-                  </label>
-                  <input
-                    required
-                    type="number"
-                    min="0"
-                    value={editingVisit.price}
-                    onChange={(e) => {
-                      setEditingVisit({
-                        ...editingVisit,
-                        price: e.target.value,
-                      });
-                    }}
-                    className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-2.5 text-xs text-slate-900 outline-none transition focus:border-sky-500 focus:bg-white"
-                  />
-                </div>
-
-                <div className="space-y-3">
-                  <div>
-                    <label className="text-xs font-bold text-sky-800 block mb-1">
-                      التشخيص الطبي
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={editingVisit.diagnosis || ""}
-                      onChange={(e) =>
-                        setEditingVisit({
-                          ...editingVisit,
-                          diagnosis: e.target.value,
-                        })
-                      }
-                      placeholder="التشخيص النهائي..."
-                      className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-2.5 text-xs outline-none focus:border-sky-500 focus:bg-white"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-bold text-sky-800 block mb-1">
-                      العلاج والوصفة
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={editingVisit.treatmentPlan || ""}
-                      onChange={(e) =>
-                        setEditingVisit({
-                          ...editingVisit,
-                          treatmentPlan: e.target.value,
-                        })
-                      }
-                      placeholder="الأدوية والجرعات..."
-                      className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-2.5 text-xs outline-none focus:border-sky-500 focus:bg-white"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="text-xs font-bold text-sky-800 block mb-1">
-                      ملاحظات طبية خاصة
-                    </label>
-                    <textarea
-                      rows={2}
-                      value={editingVisit.clinicalNotes || ""}
-                      onChange={(e) =>
-                        setEditingVisit({
-                          ...editingVisit,
-                          clinicalNotes: e.target.value,
-                        })
-                      }
-                      placeholder="نتائج الفحص أو المتابعة..."
-                      className="w-full rounded-2xl border border-slate-200 bg-slate-50/60 p-2.5 text-xs outline-none focus:border-sky-500 focus:bg-white"
-                    />
-                  </div>
-                </div>
-
-                <div className="flex gap-2.5 pt-2">
-                  <button
-                    type="submit"
-                    disabled={loadingAction}
-                    className="flex-1 rounded-2xl py-3 text-xs font-bold text-white shadow-sm transition active:scale-95 disabled:opacity-50"
-                    style={{ background: SIGNATURE_GRADIENT }}
-                  >
-                    {loadingAction ? (
-                      <RefreshCw size={14} className="animate-spin mx-auto" />
-                    ) : (
-                      "حفظ التعديلات"
-                    )}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditingVisit(null)}
-                    className="rounded-2xl border border-slate-200 px-4 text-xs font-bold text-slate-700 hover:bg-slate-50 transition"
-                  >
-                    إلغاء
-                  </button>
-                </div>
-              </form>
             </motion.div>
           </div>
         )}

@@ -135,7 +135,6 @@ export default function Booking() {
   const [regNationalId, setRegNationalId] = useState("");
   const [regConfirmNationalId, setRegConfirmNationalId] = useState("");
   const [regPhone, setRegPhone] = useState("");
-  const [regGender, setRegGender] = useState("ذكر");
   const [regAge, setRegAge] = useState(30);
   const [regNationality, setRegNationality] = useState("مصري");
 
@@ -410,7 +409,6 @@ export default function Booking() {
           phone: cleanPhone, // مسموح بتكراره لعدة أفراد في الأسرة
           nationalId: cleanNId, // المعرف الفريد الوحيد الذي لا يقبل التكرار
           confirmNationalId: cleanConfirmNId,
-          gender: regGender,
           age: Number(regAge) || 30,
           nationality: regNationality.trim() || "مصري",
           clinicId: selectedClinicId || undefined,
@@ -1189,19 +1187,7 @@ export default function Booking() {
                     </div>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <div>
-                      <label className="block text-xs font-bold text-slate-700 mb-1">النوع</label>
-                      <select
-                        value={regGender}
-                        onChange={(e) => setRegGender(e.target.value)}
-                        className="h-11 w-full rounded-2xl border border-slate-200 bg-slate-50/80 px-3 text-xs font-bold text-slate-800 outline-none transition focus:border-rose-500"
-                      >
-                        <option value="ذكر">ذكر</option>
-                        <option value="أنثى">أنثى</option>
-                      </select>
-                    </div>
-
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                     <div>
                       <label className="block text-xs font-bold text-slate-700 mb-1">السن / العمر</label>
                       <input

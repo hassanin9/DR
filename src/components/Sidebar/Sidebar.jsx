@@ -437,8 +437,8 @@ export default function Sidebar({
           transition-all duration-300 ease-[cubic-bezier(.22,1,.36,1)]
 
           /* Mobile behavior: off-canvas drawer */
-          inset-y-0 right-0 w-72 rounded-l-[32px] rounded-r-none
-          lg:rounded-[32px] lg:inset-y-3 lg:right-3 lg:my-auto lg:h-[calc(100vh-1.5rem)]
+          inset-y-0 right-0 h-dvh w-72 rounded-l-[32px] rounded-r-none
+          lg:rounded-[32px] lg:inset-y-3 lg:right-3 lg:my-auto lg:h-[calc(100dvh-1.5rem)]
           ${open ? "translate-x-0" : "translate-x-full lg:translate-x-0"}
 
           /* Desktop widths: Expanded vs Collapsed */

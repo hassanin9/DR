@@ -33,6 +33,7 @@ import {
   isDocpointOrDoctor,
   isDocpointDoctor,
 } from "../../utils/auth";
+import ObgynTemplatesPanel from "./ObgynTemplatesPanel";
 
 const SIGNATURE_GRADIENT =
   "linear-gradient(135deg, #802039 0%, #b83253 50%, #d04d6d 100%)";
@@ -49,6 +50,12 @@ const ALL_SETTINGS_TABS = [
     id: "notifications",
     label: "التنبيهات",
     icon: Bell,
+    roles: ["developer", "docpoint", "doctor"],
+  },
+  {
+    id: "templates",
+    label: "القوالب والتشخيصات",
+    icon: Stethoscope,
     roles: ["developer", "docpoint", "doctor"],
   },
   {
@@ -1108,6 +1115,11 @@ export default function Settings() {
                   </button>
                 </div>
               </div>
+            )}
+
+            {/* Section: OB/GYN Diagnosis & Visit Templates */}
+            {activeTab === "templates" && (
+              <ObgynTemplatesPanel showToast={showToast} />
             )}
 
             {/* Section B: Admins Tab (Staff & Permissions Management) */}

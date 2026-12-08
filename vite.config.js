@@ -12,12 +12,13 @@ export default defineConfig({
       registerType: 'autoUpdate',
       includeAssets: ['public/logo.png'],
       manifest: {
-        name: 'DocPoint',
+        name: 'DocPoint — إدارة العيادات',
         short_name: 'DocPoint',
         description: 'المنظومة الطبية الذكية لإدارة العيادات',
         theme_color: '#b83253',
-        background_color: '#ffffff',
+        background_color: '#f8fafc',
         display: 'standalone',
+        orientation: 'any',
         dir: 'rtl',
         lang: 'ar',
         icons: [

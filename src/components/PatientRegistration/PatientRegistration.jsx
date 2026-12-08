@@ -27,7 +27,6 @@ const EGYPTIAN_NATIONAL_ID_REGEX = /^[23]\d{2}(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01
 const initialForm = {
   fullName: '',
   age: '',
-  gender: 'ذكر',
   nationality: 'مصري',
   nationalId: '',
   phone: '',
@@ -189,7 +188,6 @@ export default function PatientRegistration() {
         body: JSON.stringify({
           fullName: form.fullName.trim(),
           age: Number(form.age),
-          gender: form.gender,
           nationality: form.nationality.trim(),
           phone: form.phone.trim(),
           nationalId: form.nationalId.trim() || undefined,
@@ -287,21 +285,6 @@ export default function PatientRegistration() {
               />
             </Field>
 
-            <Field label="الجنس" icon={User} required>
-              <div className="relative">
-                <select
-                  name="gender"
-                  value={form.gender}
-                  onChange={update}
-                  className={`${inputClass(false)} appearance-none pr-3.5 pl-10`}
-                >
-                  <option value="ذكر">ذكر</option>
-                  <option value="أنثى">أنثى</option>
-                </select>
-                <ChevronDown className="pointer-events-none absolute left-3.5 top-3.5 h-4 w-4 text-slate-400" />
-              </div>
-            </Field>
-
             <Field label="الجنسية" icon={Globe2} required>
               <input
                 required
@@ -313,14 +296,13 @@ export default function PatientRegistration() {
               />
             </Field>
 
-            <Field label="الرقم القومي" icon={CreditCard} error={errors.nationalId} required>
+            <Field label="الرقم القومي (اختياري)" icon={CreditCard} error={errors.nationalId}>
               <input
-              required
                 name="nationalId"
                 value={form.nationalId}
                 onChange={update}
                 onBlur={handleBlur}
-                placeholder="14 رقم قومي"
+                placeholder="14 رقم قومي (اختياري)"
                 maxLength={14}
                 className={inputClass(!!errors.nationalId)}
               />

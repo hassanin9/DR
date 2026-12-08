@@ -21,6 +21,7 @@ import { connectToDatabase } from './db.js';
 import { cairoAddDays, cairoAddHours, cairoLocalDateTime, cairoParts, cairoStartOfDay, parseAppointmentDate, appointmentTimeZone } from './timezone.js';
 
 import { isDocpointOrDoctor, hasAccess, getEffectiveRole, isDocpointDoctor } from './auth.js';
+import { registerObgynRoutes } from './obgynRoutes.js';
 
 const app = express();
 const port = process.env.PORT || 5000;
@@ -56,7 +57,7 @@ const corsOptions = {
 };
 
 app.use(cors(corsOptions));
-app.use(express.json());
+app.use(express.json({ limit: '5mb' }));
 
 // Database connection middleware - ensures cached DB connection for every request
 app.use(async (req, res, next) => {
@@ -680,7 +681,7 @@ app.post(['/api/patients/patient-register', '/api/patients/register-public', '/a
       phone,
       nationalId,
       confirmNationalId,
-      gender = 'ذكر',
+      gender = '',
       age = 30,
       nationality = 'مصري',
       birthDate,
@@ -1280,6 +1281,11 @@ app.post('/api/patients', auth, async (req, res, next) => {
     const { initialFee, ...data } = req.body; 
     const fullName = data.fullName?.trim();
     const phone = data.phone?.trim();
+    if (!data.nationalId || !String(data.nationalId).trim()) {
+      delete data.nationalId;
+    } else {
+      data.nationalId = String(data.nationalId).trim();
+    }
     const duplicatePatient = await Patient.findOne({ fullName, phone }).collation({ locale: 'ar', strength: 2 });
     if (duplicatePatient) {
       return res.status(409).json({
@@ -1329,7 +1335,17 @@ app.put('/api/patients/:id', auth, doctor, async (req, res, next) => {
       .filter((field) => Object.prototype.hasOwnProperty.call(req.body, field))
       .map((field) => [field, req.body[field]]));
     if (updates.age !== undefined) updates.age = Number(updates.age);
-    const patient = await Patient.findByIdAndUpdate(req.params.id, updates, { new: true, runValidators: true });
+    const updateQuery = { $set: updates };
+    if (Object.prototype.hasOwnProperty.call(updates, 'nationalId')) {
+      const cleanNid = String(updates.nationalId || '').trim();
+      if (!cleanNid) {
+        delete updates.nationalId;
+        updateQuery.$unset = { nationalId: 1 };
+      } else {
+        updates.nationalId = cleanNid;
+      }
+    }
+    const patient = await Patient.findByIdAndUpdate(req.params.id, updateQuery, { new: true, runValidators: true });
     if (!patient) return res.status(404).json({ message: 'المريض غير موجود.' });
     res.json(patient);
   } catch (error) {
@@ -1724,6 +1740,19 @@ app.post('/api/patients/:id/visits', auth, async (req, res, next) => {
       treatmentPlan: req.body.treatmentPlan || '',
       clinicalNotes: req.body.clinicalNotes || '',
       notes: req.body.diagnosis || req.body.notes || '',
+      visitReason: req.body.visitReason || '',
+      chiefComplaint: req.body.chiefComplaint || '',
+      symptoms: Array.isArray(req.body.symptoms) ? req.body.symptoms : [],
+      symptomDuration: req.body.symptomDuration || '',
+      clinicalExamination: req.body.clinicalExamination || '',
+      preliminaryDiagnosis: req.body.preliminaryDiagnosis || '',
+      selectedDiagnoses: Array.isArray(req.body.selectedDiagnoses) ? req.body.selectedDiagnoses : [],
+      prescribedMedications: Array.isArray(req.body.prescribedMedications) ? req.body.prescribedMedications : [],
+      instructions: req.body.instructions || '',
+      nextFollowUpDate: req.body.nextFollowUpDate ? new Date(req.body.nextFollowUpDate) : undefined,
+      pregnancy: req.body.pregnancy && mongoose.Types.ObjectId.isValid(req.body.pregnancy) ? req.body.pregnancy : undefined,
+      isPregnancyFollowUp: Boolean(req.body.isPregnancyFollowUp),
+      visitDate: req.body.visitDate ? new Date(req.body.visitDate) : new Date(),
       clinic: req.body.clinic,
       status: req.body.status || 'مكتمل',
       price,
@@ -1753,19 +1782,52 @@ app.put('/api/visits/:id', auth, async (req, res) => {
       return res.status(400).json({ message: 'معرف الزيارة غير صحيح.' });
     }
 
-    const { title, diagnosis, treatmentPlan, clinicalNotes, notes, price } = req.body;
+    const {
+      title,
+      diagnosis,
+      treatmentPlan,
+      clinicalNotes,
+      notes,
+      price,
+      status,
+      visitDate,
+      visitReason,
+      chiefComplaint,
+      symptoms,
+      symptomDuration,
+      clinicalExamination,
+      preliminaryDiagnosis,
+      selectedDiagnoses,
+      prescribedMedications,
+      instructions,
+      nextFollowUpDate,
+    } = req.body;
+
+    const updateSet = {
+      title: title?.trim(),
+      diagnosis: diagnosis !== undefined ? diagnosis : '',
+      treatmentPlan: treatmentPlan !== undefined ? treatmentPlan : '',
+      clinicalNotes: clinicalNotes !== undefined ? clinicalNotes : '',
+      notes: diagnosis !== undefined ? diagnosis : (notes !== undefined ? notes : ''),
+      price: Number(price || 0),
+    };
+    if (status !== undefined) updateSet.status = status;
+    if (visitDate !== undefined) updateSet.visitDate = new Date(visitDate);
+    if (visitReason !== undefined) updateSet.visitReason = visitReason;
+    if (chiefComplaint !== undefined) updateSet.chiefComplaint = chiefComplaint;
+    if (symptoms !== undefined) updateSet.symptoms = Array.isArray(symptoms) ? symptoms : [];
+    if (symptomDuration !== undefined) updateSet.symptomDuration = symptomDuration;
+    if (clinicalExamination !== undefined) updateSet.clinicalExamination = clinicalExamination;
+    if (preliminaryDiagnosis !== undefined) updateSet.preliminaryDiagnosis = preliminaryDiagnosis;
+    if (selectedDiagnoses !== undefined) updateSet.selectedDiagnoses = Array.isArray(selectedDiagnoses) ? selectedDiagnoses : [];
+    if (prescribedMedications !== undefined) updateSet.prescribedMedications = Array.isArray(prescribedMedications) ? prescribedMedications : [];
+    if (instructions !== undefined) updateSet.instructions = instructions;
+    if (nextFollowUpDate !== undefined) updateSet.nextFollowUpDate = nextFollowUpDate ? new Date(nextFollowUpDate) : null;
 
     const updatedVisit = await Visit.findByIdAndUpdate(
       id,
       {
-        $set: {
-          title: title?.trim(),
-          diagnosis: diagnosis !== undefined ? diagnosis : '',
-          treatmentPlan: treatmentPlan !== undefined ? treatmentPlan : '',
-          clinicalNotes: clinicalNotes !== undefined ? clinicalNotes : '',
-          notes: diagnosis !== undefined ? diagnosis : (notes !== undefined ? notes : ''),
-          price: Number(price || 0)
-        }
+        $set: updateSet
       },
       { new: true, runValidators: false }
     );
@@ -1806,6 +1868,9 @@ app.put('/api/visits/:id/medical-record', auth, doctor, async (req, res) => {
     res.status(500).json({ message: 'تعذر حفظ السجل الطبي للكشف.' });
   }
 });
+
+// Register OB/GYN Clinical Assistant Routes
+registerObgynRoutes(app, { auth, doctor });
 
 // ── إحصائيات عامة لكافة الأموال والمديونيات الخارجية ──
 app.get('/api/debts/overview', auth, async (req, res, next) => {
